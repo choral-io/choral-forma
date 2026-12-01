@@ -1,11 +1,16 @@
 import { build, context } from "esbuild";
+import { readFile } from "node:fs/promises";
+import { checkBundledNotices } from "./bundled-notices.mjs";
+
+const production = process.argv.includes("--production");
 
 const extensionOptions = {
     bundle: true,
     entryPoints: ["src/extension.ts"],
     external: ["vscode"],
     format: "cjs",
-    minify: process.argv.includes("--production"),
+    metafile: production,
+    minify: production,
     outfile: "dist/extension.cjs",
     platform: "node",
     sourcemap: false,
@@ -18,7 +23,8 @@ const previewOptions = {
     bundle: true,
     entryPoints: ["src/preview-entry.ts"],
     format: "iife",
-    minify: process.argv.includes("--production"),
+    metafile: production,
+    minify: production,
     outfile: "dist/markdown-preview.js",
     platform: "browser",
     sourcemap: false,
@@ -29,5 +35,13 @@ if (process.argv.includes("--watch")) {
     const contexts = await Promise.all([context(extensionOptions), context(previewOptions)]);
     await Promise.all(contexts.map(async (buildContext) => await buildContext.watch()));
 } else {
-    await Promise.all([build(extensionOptions), build(previewOptions)]);
+    const results = await Promise.all([build(extensionOptions), build(previewOptions)]);
+    if (production) {
+        const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+        await checkBundledNotices(
+            results.map(({ metafile }) => metafile),
+            notices,
+            process.cwd(),
+        );
+    }
 }

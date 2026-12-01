@@ -4,7 +4,9 @@ The extension-host bundle uses one direct third-party JavaScript runtime depende
 
 - `vscode-languageclient`: Microsoft's official VS Code Language Server Protocol client. It owns stdio protocol transport, document synchronization, provider registration, cancellation, and bounded restart integration for the shared `forma lsp` process. It stays inside the VS Code adapter and does not enter Forma Core, the CLI, or other editor extensions. Replacing or removing VS Code's LSP integration removes this dependency together with the adapter lifecycle.
 
-The dependency bundles the Microsoft `vscode-jsonrpc`, `vscode-languageserver-protocol`, `vscode-languageserver-types`, and `vscode-languageserver-textdocument` packages under the same MIT license family. The remaining extension-host runtime uses Node.js and VS Code APIs. Browser preview code is bundled separately and does not import the editor API. The package also vendors only the selected Lucide SVG assets used by the Forma tree, with light and dark variants and the corresponding third-party notice.
+The language client brings the Microsoft JSON-RPC and language-server packages, plus transitive packages for glob and version matching. Browser preview code is bundled separately and does not import the editor API. The package also vendors the selected Lucide SVG assets used by the Forma tree, with light and dark variants.
+
+Each production build checks the package names and versions that contribute JavaScript to the extension host and preview against [Third-Party Notices](./THIRD_PARTY_NOTICES.md). It also checks the packages supplying vendored icons and generated CSS. Update the notices with the upstream license terms when those components change. Packaging verifies that the VSIX contains the checked notices.
 
 Development dependencies stay inside `extensions/vscode`:
 

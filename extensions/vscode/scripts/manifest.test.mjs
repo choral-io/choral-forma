@@ -1,6 +1,9 @@
+import { build } from "esbuild";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { checkBundledNotices } from "./bundled-notices.mjs";
 
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
@@ -17,6 +20,29 @@ test("packages the Forma Marketplace icon", async () => {
     assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.equal(icon.readUInt32BE(16), 256);
     assert.equal(icon.readUInt32BE(20), 256);
+});
+
+test("requires notices for bundled transitive packages and generated assets", async () => {
+    const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+    const root = fileURLToPath(new URL("../", import.meta.url));
+    const { metafile } = await build({
+        absWorkingDir: root,
+        entryPoints: ["src/extension.ts"],
+        bundle: true,
+        platform: "node",
+        external: ["vscode"],
+        minify: true,
+        metafile: true,
+        write: false,
+    });
+    await checkBundledNotices([metafile], notices, root);
+    for (const name of ["@isaacs/nonrecursive-glob-match", "tailwindcss"]) {
+        const withoutPackage = notices.replaceAll(`\`${name}@`, "`omitted@");
+        await assert.rejects(checkBundledNotices([metafile], withoutPackage, root), {
+            message: new RegExp(RegExp.escape(name)),
+        });
+    }
+    assert.ok(notices.includes("https://blueoakcouncil.org/license/1.0.0"));
 });
 
 test("enhances the native Markdown preview without adding a second editor title action", () => {
