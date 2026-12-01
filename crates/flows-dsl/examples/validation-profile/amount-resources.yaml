@@ -1,0 +1,6 @@
+urn:example:amount:
+  $ref: "#/$defs/amount"
+  $defs:
+    amount:
+      type: [number, "null"]
+      maximum: 1.0000000000000001

@@ -14,4 +14,5 @@ cel = { version = "0.16.1", default-features = false, features = ["chrono", "reg
 jsonschema = { version = "0.64.0", default-features = false, features = ["arbitrary-precision"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+sha2 = { version = "0.11", default-features = false }
 yaml-rust2 = { version = "0.13.2", default-features = false }

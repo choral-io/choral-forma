@@ -19,7 +19,7 @@ impl Retrieve for NoExternalRetrieval {
     }
 }
 
-fn offline_validator() -> jsonschema::ValidationOptions<'static> {
+pub(crate) fn offline_validator<'a>() -> jsonschema::ValidationOptions<'a> {
     jsonschema::draft202012::options().with_retriever(NoExternalRetrieval)
 }
 

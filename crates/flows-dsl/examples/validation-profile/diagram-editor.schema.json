@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Diagram editor step metadata",
+  "properties": {
+    "definition": {
+      "properties": {
+        "steps": {
+          "items": {
+            "properties": {
+              "metadata": {
+                "properties": {
+                  "diagram.example.org/position": {
+                    "type": "object",
+                    "required": ["x", "y"],
+                    "properties": {
+                      "x": { "type": "number" },
+                      "y": { "type": "number" }
+                    },
+                    "additionalProperties": false
+                  },
+                  "diagram.example.org/collapsed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

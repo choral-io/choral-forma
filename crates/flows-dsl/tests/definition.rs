@@ -30,6 +30,25 @@ fn assert_error(result: Result<String, DefinitionError>, stage: ErrorStage, code
 }
 
 #[test]
+fn yaml_definition_consumes_the_whole_source() {
+    let source = format!("{HANDOFF}\0\n---\n{{}}");
+    assert_error(
+        validate_definition(&source),
+        ErrorStage::Definition,
+        "syntax",
+    );
+}
+
+#[test]
+fn execution_input_keeps_strict_json_framing() {
+    assert_error(
+        run_definition(HANDOFF, "\u{feff}{\"approved\":false}"),
+        ErrorStage::Input,
+        "syntax",
+    );
+}
+
+#[test]
 fn preview_and_handoff_are_independent_of_authored_step_order() {
     let preview: Value = serde_json::from_str(&validate_definition(HANDOFF).unwrap()).unwrap();
     assert_eq!(

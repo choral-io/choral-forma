@@ -1,0 +1,8 @@
+{
+  "https://schemas.example.invalid/profiles/role-list.schema.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Allowed review roles",
+    "type": "string",
+    "pattern": "\\S"
+  }
+}

@@ -162,6 +162,27 @@
       "required": ["$expr"],
       "additionalProperties": false
     },
+    "judgmentCall": {
+      "type": "object",
+      "properties": {
+        "$call": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "minLength": 1
+            },
+            "input": {
+              "$ref": "#/$defs/predicate"
+            }
+          },
+          "required": ["target", "input"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["$call"],
+      "additionalProperties": false
+    },
     "predicate": {
       "anyOf": [
         {
@@ -195,27 +216,6 @@
           "$ref": "#/$defs/judgmentCall"
         }
       ]
-    },
-    "judgmentCall": {
-      "type": "object",
-      "properties": {
-        "$call": {
-          "type": "object",
-          "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "input": {
-              "$ref": "#/$defs/predicate"
-            }
-          },
-          "required": ["target", "input"],
-          "additionalProperties": false
-        }
-      },
-      "required": ["$call"],
-      "additionalProperties": false
     },
     "binding": {
       "type": "object",
@@ -274,6 +274,9 @@
       "required": ["from", "require"],
       "additionalProperties": false
     },
+    "remaining": {
+      "enum": ["retain", "end-when-undemanded"]
+    },
     "call": {
       "type": "object",
       "properties": {
@@ -307,9 +310,6 @@
       },
       "required": ["target"],
       "additionalProperties": false
-    },
-    "remaining": {
-      "enum": ["retain", "end-when-undemanded"]
     },
     "judgeCase": {
       "type": "object",
@@ -370,6 +370,40 @@
         }
       ]
     },
+    "judge": {
+      "type": "object",
+      "properties": {
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/judgeCase"
+          },
+          "minItems": 1
+        }
+      },
+      "required": ["cases"],
+      "additionalProperties": false
+    },
+    "observation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/path"
+            },
+            "collect": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": ["from"],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/localStep"
+        }
+      ]
+    },
     "watchCase": {
       "type": "object",
       "properties": {
@@ -407,20 +441,6 @@
         }
       ]
     },
-    "judge": {
-      "type": "object",
-      "properties": {
-        "cases": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/judgeCase"
-          },
-          "minItems": 1
-        }
-      },
-      "required": ["cases"],
-      "additionalProperties": false
-    },
     "watch": {
       "type": "object",
       "properties": {
@@ -444,26 +464,6 @@
       },
       "required": ["observe", "cases"],
       "additionalProperties": false
-    },
-    "observation": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "from": {
-              "$ref": "#/$defs/path"
-            },
-            "collect": {
-              "$ref": "#/$defs/path"
-            }
-          },
-          "required": ["from"],
-          "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/localStep"
-        }
-      ]
     },
     "each": {
       "type": "object",
@@ -589,6 +589,42 @@
       },
       "required": ["input", "flow"]
     },
+    "judgeForm": {
+      "type": "object",
+      "properties": {
+        "needs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/edge"
+          }
+        },
+        "input": {
+          "$ref": "#/$defs/binding"
+        },
+        "judge": {
+          "$ref": "#/$defs/judge"
+        },
+        "output": {
+          "$ref": "#/$defs/binding"
+        }
+      },
+      "required": ["input", "judge"]
+    },
+    "watchForm": {
+      "type": "object",
+      "properties": {
+        "watch": {
+          "$ref": "#/$defs/watch"
+        },
+        "output": {
+          "$ref": "#/$defs/binding"
+        }
+      },
+      "required": ["watch"]
+    },
     "eachForm": {
       "type": "object",
       "properties": {
@@ -633,42 +669,6 @@
         }
       },
       "required": ["input", "repeat"]
-    },
-    "judgeForm": {
-      "type": "object",
-      "properties": {
-        "needs": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/name"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/edge"
-          }
-        },
-        "input": {
-          "$ref": "#/$defs/binding"
-        },
-        "judge": {
-          "$ref": "#/$defs/judge"
-        },
-        "output": {
-          "$ref": "#/$defs/binding"
-        }
-      },
-      "required": ["input", "judge"]
-    },
-    "watchForm": {
-      "type": "object",
-      "properties": {
-        "watch": {
-          "$ref": "#/$defs/watch"
-        },
-        "output": {
-          "$ref": "#/$defs/binding"
-        }
-      },
-      "required": ["watch"]
     },
     "step": {
       "type": "object",

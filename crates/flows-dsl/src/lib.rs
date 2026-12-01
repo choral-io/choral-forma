@@ -5,12 +5,14 @@ mod contracts;
 mod error;
 mod execution;
 mod external_input;
+mod profile;
 mod topology;
 mod values;
 mod watcher;
 
 pub use execution::{replay_execution, validate_execution};
 pub use external_input::{execution_input_schema, validate_execution_input};
+pub use profile::{ProfileError, ValidationProfile};
 pub use topology::execution_topology;
 use watcher::Watcher;
 
@@ -20,7 +22,7 @@ use bindings::{Binding, Roots};
 use contracts::{Contracts, GRAMMAR};
 use error::{Result, definition};
 use serde_json::{Value, json};
-use values::{MAX_BYTES, ValueBudget, parse};
+use values::{MAX_BYTES, ValueBudget, parse_json, parse_json_or_yaml};
 
 pub use error::{DefinitionError, ErrorStage};
 
@@ -179,7 +181,7 @@ impl<'a> Plan<'a> {
 }
 
 fn parse_document(source: &str) -> Result<Value> {
-    let document = parse(source, ErrorStage::Definition)?;
+    let document = parse_json_or_yaml(source, ErrorStage::Definition)?;
     if document["dsl"] != DEFINITION_PROFILE || !GRAMMAR.is_valid(&document) {
         return Err(definition("schema"));
     }
@@ -382,7 +384,11 @@ fn encoded_size(value: &str, stage: ErrorStage) -> Result<()> {
 /// also includes `id`, `entry`, `delivery`, and dependency-ordered `steps`.
 pub fn validate_definition(source: &str) -> std::result::Result<String, DefinitionError> {
     let document = parse_document(source)?;
-    let Some(plan) = compile(&document, Mode::Pure)? else {
+    definition_preview(&document)
+}
+
+fn definition_preview(document: &Value) -> Result<String> {
+    let Some(plan) = compile(document, Mode::Pure)? else {
         return Ok(json!({
             "kind": "schemas",
             "profile": DEFINITION_PROFILE,
@@ -422,7 +428,7 @@ pub fn run_definition(
 ) -> std::result::Result<String, DefinitionError> {
     let document = parse_document(source)?;
     let plan = compile(&document, Mode::Pure)?.ok_or_else(|| definition("schemas_only"))?;
-    let input = parse(input_json, ErrorStage::Input)?;
+    let input = parse_json(input_json, ErrorStage::Input)?;
     ValueBudget::default().charge(&input, 0, ErrorStage::Input)?;
     let mut initial = Some(input);
     let mut outputs = BTreeMap::<&str, (Value, Option<&Value>)>::new();

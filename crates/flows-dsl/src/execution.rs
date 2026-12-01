@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::{
     DEFINITION_PROFILE, DefinitionError, ErrorStage, MAX_BYTES, Operation, Plan, Result, Roots,
-    Step, ValueBudget, compile_execution, encoded_size, input_key, output_key, parse,
-    parse_document, values::same_json,
+    Step, ValueBudget, compile_execution, encoded_size, input_key, output_key, parse_document,
+    parse_json, values::same_json,
 };
 
 const VERSION: u32 = 1;
@@ -26,7 +26,11 @@ fn execution(code: &'static str) -> DefinitionError {
 /// Hosts resolve the returned procedure targets before admitting an instance.
 pub fn validate_execution(source: &str) -> Result<String> {
     let document = parse_document(source)?;
-    let plan = compile_execution(&document)?;
+    inventory(&document)
+}
+
+pub(crate) fn inventory(document: &Value) -> Result<String> {
+    let plan = compile_execution(document)?;
     let mut calls = Vec::new();
     let mut submissions = Vec::new();
     for &i in &plan.order {
@@ -190,7 +194,7 @@ impl Event {
         Ok(match self {
             Self::Dispatch {} => (Slot::Dispatch, "dispatch", Payload::None),
             Self::Returned { payload } => {
-                let parsed = match parse(payload, ErrorStage::Output) {
+                let parsed = match parse_json(payload, ErrorStage::Output) {
                     Ok(value) => Payload::Json(value),
                     Err(error) => Payload::InvalidReturn(payload.clone(), error),
                 };
@@ -202,7 +206,7 @@ impl Event {
             Self::Submission { id, payload } if identifier(id) => (
                 Slot::Submission(id.clone()),
                 "submission",
-                Payload::Json(parse(payload, ErrorStage::Input)?),
+                Payload::Json(parse_json(payload, ErrorStage::Input)?),
             ),
             Self::Submission { .. } => return Err(execution("identity")),
         })

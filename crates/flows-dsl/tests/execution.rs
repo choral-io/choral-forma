@@ -89,6 +89,9 @@ fn invalid_or_misaddressed_submissions_do_not_change_an_open_review() {
     let mut bad = facts[2].clone();
     bad["event"]["payloadJson"] = json!(r#"{"receipt":""}"#);
     assert_eq!(invalid(2, bad), "input:contract");
+    let mut yaml = facts[2].clone();
+    yaml["event"]["payloadJson"] = json!("receipt: R-1");
+    assert_eq!(invalid(2, yaml), "input:syntax");
     assert_eq!(
         replay(SOURCE, INPUT, &facts[..2]).unwrap()["waits"][0]["count"],
         0
@@ -185,6 +188,7 @@ fn receipt_success_with_an_invalid_bound_output_is_a_durable_failure() {
     for (payload, error) in [
         (r#"{"registered": false}"#, "output:contract"),
         ("null", "binding:absent"),
+        ("registered: true", "output:syntax"),
     ] {
         let mut facts = facts()[..2].to_vec();
         facts[1]["event"]["payloadJson"] = json!(payload);
@@ -298,8 +302,32 @@ fn blocked_required_steps_have_a_stable_failure_position() {
 }
 
 #[test]
+fn execution_inputs_remain_json_text() {
+    let pure = include_str!("../examples/boolean-handoff.yaml");
+    assert_eq!(
+        run_definition(pure, "approved: false")
+            .unwrap_err()
+            .to_string(),
+        "input:syntax"
+    );
+
+    let input = "matterId: M-42\ninitialHandoffId: H-0\namount: 1";
+    assert_eq!(
+        replay(SOURCE, input, &[]).unwrap_err().to_string(),
+        "input:syntax"
+    );
+    assert_eq!(
+        flows_dsl::validate_execution_input(SOURCE, "register", input)
+            .unwrap_err()
+            .to_string(),
+        "input:syntax"
+    );
+}
+
+#[test]
 fn only_named_protocol_objects_are_admitted() {
     for journal in [
+        "version: 1\nfacts: []",
         r#"[1,[]]"#,
         r#"{"version":1,"facts":[[{},{}]]}"#,
         r#"{"version":1,"facts":[{"address":["review-v1","sample-42","register"],"event":{"kind":"dispatch"}}]}"#,

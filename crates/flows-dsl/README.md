@@ -1,6 +1,6 @@
 # Flows DSL
 
-A host-independent Rust library for validating, running and replaying a bounded slice of Choral Flow Definitions. Hosts supply authored source and exact JSON text. They can run pure graphs to completion or recover an addressed execution from durable facts.
+Forma's `flows-dsl` crate is the reference implementation for parsing and validating Choral Flow Definitions. Its host-independent execution APIs support a bounded slice of the language. Hosts supply authored source and exact JSON text to run pure graphs to completion or replay an execution from durable facts.
 
 ```rust
 use flows_dsl::{run_definition, validate_definition};
@@ -23,6 +23,66 @@ assert_eq!(delivery_json, "1.0000000000000001");
 The preview includes `kind` (`definition` or `schemas`), `profile`, and `version`. A Definition preview also includes `id`, `entry`, `delivery`, and dependency-ordered steps. Each step has an `id` and a list of `needs` with `alias`, `from`, and `require`. Errors expose `stage()` and `code()` and format as `stage:code` without echoing source or input data. Preserve the returned delivery JSON as text through host handoff and storage.
 
 The Cargo version describes the library interface. The Definition profile `choral/flows-v1-beta.2` identifies the document semantics, while preview `version` identifies the preview JSON shape. These versions evolve independently. The [specification](contract/SPEC.md) and [Definition Schema](contract/definition.schema.json) document the current profile. During preview, the library accepts only its current DSL profile. Version compatibility will be considered from the first stable release.
+
+## Definition validation profiles
+
+A host can apply additional Draft 2020-12 JSON Schemas to the whole Definition document. Each Schema receives the same parsed document, including its root metadata and step list. The base grammar and execution rules always apply. An empty Schema array gives the ordinary Beta.2 behavior.
+
+`ValidationProfile::new(rules, resources)` takes two source texts. Pass the rules as one ordered array and the offline resources as one object keyed by URI. Each argument can independently use JSON or the same single-document YAML subset as a Definition.
+
+The [diagram editor rule](examples/validation-profile/diagram-editor.schema.json) follows `definition.steps` and checks two optional metadata properties on each top-level step. A position has numeric `x` and `y` coordinates, and `collapsed` takes a Boolean. The qualified names are ordinary JSON property names chosen by the editor. This rule works with an empty catalog (`{}`).
+
+The [application rule](examples/validation-profile/application.schema.json) checks a relationship across locations. When document metadata declares an application diagram, each top-level Watcher must specify a nonblank review role string. The [offline catalog](examples/validation-profile/resources.json) supplies its referenced Schema. The following example enables both rules. To run it in another Rust crate, copy the three linked JSON files and the [sample Definition](examples/input-contracts.json) under the same `examples/` paths.
+
+```rust
+use flows_dsl::ValidationProfile;
+use serde_json::{Value, json};
+
+let diagram = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/validation-profile/diagram-editor.schema.json"));
+let application = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/validation-profile/application.schema.json"));
+let resources = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/validation-profile/resources.json"));
+let profile = ValidationProfile::new(&format!("[{diagram},{application}]"), resources)?;
+
+let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/input-contracts.json"));
+let mut document: Value = serde_json::from_str(source)?;
+document["metadata"] = json!({"diagram.example.org/type": "application"});
+document["definition"]["steps"][0]["metadata"] = json!({
+    "diagram.example.org/position": {"x":120, "y":80},
+    "diagram.example.org/collapsed": false
+});
+assert!(profile.validate_execution(&document.to_string()).is_err());
+document["definition"]["steps"][1]["metadata"] = json!({"review.example.org/allowed-roles": "reviewer"});
+let inventory = profile.validate_execution(&document.to_string())?;
+let editor_schema = profile.authoring_schema();
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For YAML, write the whole sequence in one file, as in the [amount rules](examples/validation-profile/amount-rules.yaml). The matching [resource catalog](examples/validation-profile/amount-resources.yaml) gives `metadata.amount` an exact decimal upper bound and allows null. Quote local references such as `'#/$defs/amount'`, since an unquoted `#` here starts a comment. Quote the type name `'null'` when a Schema expects the string.
+
+```rust
+use flows_dsl::ValidationProfile;
+
+let rules = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/validation-profile/amount-rules.yaml"));
+let resources = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/validation-profile/amount-resources.yaml"));
+let profile = ValidationProfile::new(rules, resources)?;
+# Ok::<(), flows_dsl::ProfileError>(())
+```
+
+Pass the exported JSON to a Draft 2020-12 editor or validator with the standard meta-schemas available offline. The crate includes the base grammar automatically. Supply only the rules the host selects and any resources they reference. Two rules can constrain the same property. A rule that closes an object can also reject properties accepted by a different rule. Run `cargo test --locked -p flows-dsl --test validation_profile` from the workspace root to exercise the examples.
+
+For precision-sensitive rules, pass the original Schema, catalog and Definition text to the crate for final admission. JavaScript's `JSON.parse` rounds both `1.0000000000000001` and `1.00000000000000011` to the same `Number`. An editor using those rounded values can accept the second value under a `maximum` of the first. The crate compares the original decimals exactly. Reserializing an already-rounded value cannot recover the lost digits.
+
+An anonymous profile Schema can use local fragments such as `#/$defs/rule` or absolute resource URIs. Give the Schema an absolute `$id` to use relative references such as `role-list.schema.json` in the application example. Catalog keys are absolute, fragment-free URIs. A catalog Schema that declares its own `$id` must resolve to its key. Use Draft 2020-12's default annotation behavior for `format` to match the crate. Unknown keywords in a Schema do not introduce assertions.
+
+For dependencies between properties, use `dependentRequired` for a list of property names and `dependentSchemas` for a Schema. Draft 2020-12 validators differ in their treatment of the legacy `dependencies` keyword.
+
+If your editor uses Ajv 8.20.0, two independent recursive rules with the same `$dynamicAnchor` name can give an order-dependent result. For example, if both recurse through `$dynamicRef: "#node"` and only the second forbids a nested property, Ajv can accept a document containing that property. This also occurs with a hand-written `allOf`. For preview, give unrelated recursions distinct anchor names or validate each rule separately against the document with its offline resources. Use the crate's configured profile for final admission. Ajv 8.20.0 also limits `$dynamicRef` to local fragment references.
+
+Each configuration argument allows up to 256 KiB of source, 32 levels below the root and 8,192 values and object keys counted together. Definitions, rules and catalogs accept one leading UTF-8 byte order mark (BOM), which counts toward the source size. Inside YAML content, U+FEFF is allowed in quoted strings. Keys must be unique strings. The YAML reader rejects anchors, aliases, explicit tags and merge keys. The exported Schema is JSON and fits within 1 MiB, including the base grammar. Execution inputs, call results, submissions and journals still take JSON text.
+
+Editors can register each complete export under a distinct root URI in the same offline registry. The complete export already contains its resources. The exporter derives identifiers for the base grammar and anonymous rules from their contents under `urn:choral:flows-dsl:bundle:`. Give each explicitly named resource a unique URI within a profile. When two profiles share an author-supplied `$id` or catalog URI, use it for the same Schema in both.
+
+`validate_definition` returns the core Definition preview for the supported pure subset and schema documents. `validate_execution` returns the core inventory for supported executable graphs, including calls and Watchers. Both methods also apply the selected Schemas. `ProfileError::Violation` identifies the first failing input Schema by its zero-based index, the offending location in the workflow, and the failed assertion. `ProfileError::Configuration` points into the supplied Schema array or resource catalog.
 
 ## Examples and acceptance cases
 

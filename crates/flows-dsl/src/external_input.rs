@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::{
     Contracts, DefinitionError, ErrorStage, Operation, Plan, Result, Step, ValueBudget, Watcher,
-    compile_execution, encoded_size, input_key, parse, parse_document,
+    compile_execution, encoded_size, input_key, parse_document, parse_json,
 };
 
 pub(super) fn submission_key(watcher: &str) -> String {
@@ -52,7 +52,7 @@ impl<'a> Plan<'a> {
 
 impl InputContract<'_> {
     pub(super) fn parse(&self, input_json: &str, contracts: &Contracts) -> Result<Value> {
-        let input = parse(input_json, ErrorStage::Input)?;
+        let input = parse_json(input_json, ErrorStage::Input)?;
         self.check(&input, contracts)?;
         Ok(input)
     }

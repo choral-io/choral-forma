@@ -12,37 +12,84 @@ const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 8192;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
-pub(crate) fn parse(source: &str, stage: ErrorStage) -> Result<Value> {
-    let error = |code| DefinitionError::new(stage, code);
-    if source.len() > MAX_BYTES {
-        return Err(error("size"));
-    }
-    let mut budget = ParseBudget {
-        stage,
-        remaining: MAX_NODES,
-    };
+pub(crate) fn parse_json(source: &str, stage: ErrorStage) -> Result<Value> {
+    let mut budget = ParseBudget::new(source, stage)?;
+    let raw = serde_json::from_str(source).map_err(|_| budget.error("syntax"))?;
+    parse_json_value(raw, 0, &mut budget)
+}
+
+pub(crate) fn parse_json_or_yaml(source: &str, stage: ErrorStage) -> Result<Value> {
+    let mut budget = ParseBudget::new(source, stage)?;
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     if let Ok(raw) = serde_json::from_str::<&RawValue>(source) {
-        return parse_json(raw, 0, &mut budget);
+        return parse_json_value(raw, 0, &mut budget);
     }
-    if stage != ErrorStage::Definition {
-        return Err(error("syntax"));
+    // YAML forbids raw C0 controls except tab and line breaks. In particular,
+    // the scanner would treat an embedded NUL as the end of the document.
+    if source
+        .bytes()
+        .any(|b| b < b' ' && !matches!(b, b'\t' | b'\n' | b'\r'))
+    {
+        return Err(budget.error("syntax"));
     }
     let mut reader = Reader {
         parser: Parser::new_from_str(source),
         budget,
+        quoted_starts: source.contains(requires_yaml_quotes).then(Vec::new),
     };
     if !matches!(reader.next()?, Event::StreamStart)
         || !matches!(reader.next()?, Event::DocumentStart)
     {
-        return Err(error("syntax"));
+        return Err(reader.error("syntax"));
     }
     let start = reader.next()?;
     let value = reader.value(start, 0)?;
     if !matches!(reader.next()?, Event::DocumentEnd) || !matches!(reader.next()?, Event::StreamEnd)
     {
-        return Err(error("document_count"));
+        return Err(reader.error("document_count"));
+    }
+    if let Some(starts) = &reader.quoted_starts
+        && !valid_yaml_quoting(source, starts)
+    {
+        return Err(reader.error("syntax"));
     }
     Ok(value)
+}
+
+// After the optional document prefix, YAML 1.2.2 §§5.1–5.2 allow these only in quoted scalars.
+fn requires_yaml_quotes(ch: char) -> bool {
+    matches!(ch, '\u{7f}'..='\u{84}' | '\u{86}'..='\u{9f}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}')
+}
+
+// The scanner discards comments and decodes escapes. Check the original text,
+// using its quoted-token starts so that quotes in plain text or comments stay inert.
+fn valid_yaml_quoting(source: &str, starts: &[(usize, usize)]) -> bool {
+    let mut starts = starts.iter().copied().peekable();
+    let mut quote = None;
+    let lines = source.replace("\r\n", "\n").replace('\r', "\n");
+    for (line, text) in lines.split('\n').enumerate() {
+        let mut chars = text.chars().enumerate().peekable();
+        while let Some((col, ch)) = chars.next() {
+            if let Some(delimiter) = quote {
+                if delimiter == '"' && ch == '\\' {
+                    chars.next();
+                } else if ch == delimiter {
+                    if ch == '\'' && chars.next_if(|(_, next)| *next == '\'').is_some() {
+                        continue;
+                    }
+                    quote = None;
+                }
+            } else if starts.next_if_eq(&(line + 1, col)).is_some() {
+                if !matches!(ch, '\'' | '"') {
+                    return false;
+                }
+                quote = Some(ch);
+            } else if requires_yaml_quotes(ch) {
+                return false;
+            }
+        }
+    }
+    quote.is_none() && starts.peek().is_none()
 }
 
 struct ParseBudget {
@@ -51,6 +98,16 @@ struct ParseBudget {
 }
 
 impl ParseBudget {
+    fn new(source: &str, stage: ErrorStage) -> Result<Self> {
+        if source.len() > MAX_BYTES {
+            return Err(DefinitionError::new(stage, "size"));
+        }
+        Ok(Self {
+            stage,
+            remaining: MAX_NODES,
+        })
+    }
+
     fn error(&self, code: &'static str) -> DefinitionError {
         DefinitionError::new(self.stage, code)
     }
@@ -78,7 +135,7 @@ impl ParseBudget {
     }
 }
 
-fn parse_json(raw: &RawValue, depth: usize, budget: &mut ParseBudget) -> Result<Value> {
+fn parse_json_value(raw: &RawValue, depth: usize, budget: &mut ParseBudget) -> Result<Value> {
     budget.charge_node(depth)?;
     let token = raw.get();
     let syntax = budget.error("syntax");
@@ -134,8 +191,8 @@ impl<'de> Visitor<'de> for JsonContainer<'_> {
                 .charge_token()
                 .map_err(|error| self.reject(error))?;
             let raw = map.next_value::<&'de RawValue>()?;
-            let value =
-                parse_json(raw, self.depth + 1, self.budget).map_err(|error| self.reject(error))?;
+            let value = parse_json_value(raw, self.depth + 1, self.budget)
+                .map_err(|error| self.reject(error))?;
             values.insert(key, value);
         }
         Ok(Value::Object(values))
@@ -147,8 +204,8 @@ impl<'de> Visitor<'de> for JsonContainer<'_> {
     ) -> std::result::Result<Self::Value, S::Error> {
         let mut values = Vec::new();
         while let Some(raw) = seq.next_element::<&'de RawValue>()? {
-            let value =
-                parse_json(raw, self.depth + 1, self.budget).map_err(|error| self.reject(error))?;
+            let value = parse_json_value(raw, self.depth + 1, self.budget)
+                .map_err(|error| self.reject(error))?;
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -158,6 +215,7 @@ impl<'de> Visitor<'de> for JsonContainer<'_> {
 struct Reader<'source> {
     parser: Parser<Chars<'source>>,
     budget: ParseBudget,
+    quoted_starts: Option<Vec<(usize, usize)>>,
 }
 
 impl Reader<'_> {
@@ -166,10 +224,21 @@ impl Reader<'_> {
     }
 
     fn next(&mut self) -> Result<Event> {
-        self.parser
-            .next_token()
-            .map(|(event, _)| event)
-            .map_err(|_| self.error("syntax"))
+        let (event, mark) = self.parser.next_token().map_err(|_| self.error("syntax"))?;
+        if let Some(starts) = &mut self.quoted_starts
+            && matches!(
+                &event,
+                Event::Scalar(
+                    _,
+                    TScalarStyle::SingleQuoted | TScalarStyle::DoubleQuoted,
+                    _,
+                    _
+                )
+            )
+        {
+            starts.push((mark.line(), mark.col()));
+        }
+        Ok(event)
     }
 
     fn value(&mut self, start: Event, depth: usize) -> Result<Value> {

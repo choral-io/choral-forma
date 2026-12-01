@@ -1,0 +1,4 @@
+- properties:
+    metadata:
+      properties:
+        amount: { $ref: "urn:example:amount" }

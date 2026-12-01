@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/profiles/application.schema.json",
+  "title": "Application review roles",
+  "if": {
+    "required": ["metadata"],
+    "properties": {
+      "metadata": {
+        "type": "object",
+        "required": ["diagram.example.org/type"],
+        "properties": { "diagram.example.org/type": { "const": "application" } }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "definition": {
+        "properties": {
+          "steps": {
+            "items": {
+              "if": { "required": ["watch"] },
+              "then": {
+                "required": ["metadata"],
+                "properties": {
+                  "metadata": {
+                    "type": "object",
+                    "required": ["review.example.org/allowed-roles"],
+                    "properties": {
+                      "review.example.org/allowed-roles": { "$ref": "role-list.schema.json" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
