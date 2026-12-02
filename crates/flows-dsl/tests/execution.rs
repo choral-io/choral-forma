@@ -33,6 +33,15 @@ fn review_handoff_survives_every_restart_and_duplicate() {
     let facts = facts();
     for n in 0..=facts.len() {
         let snapshot = replay(SOURCE, INPUT, &facts[..n]).unwrap();
+        assert!(snapshot.get("version").is_none());
+        assert_eq!(
+            snapshot["succeededProcesses"],
+            if n >= 3 {
+                json!(["handoff"])
+            } else {
+                json!([])
+            }
+        );
         if n > 0 {
             // Redeliver the complete prefix after restart, even once the Watcher closes.
             let duplicate: Vec<_> = facts[..n].iter().chain(&facts[..n]).cloned().collect();
@@ -128,6 +137,7 @@ fn confirmed_failure_is_attributable_and_unknown_outcome_never_permits_redispatc
         let facts = last_event(kind);
         let result = replay(source, INPUT, &facts).unwrap();
         assert_eq!(result["calls"], json!([]));
+        assert_eq!(result["succeededProcesses"], json!(["handoff"]));
         assert_eq!(result["deliveryJson"], DELIVERY);
         assert_eq!(result["failure"]["error"].as_str(), expected);
         if expected.is_some() {
@@ -233,6 +243,46 @@ fn distinct_submissions_freeze_in_adoption_order_and_choose_the_first_eligible_c
 }
 
 #[test]
+fn process_success_precedes_delivery_and_survives_downstream_failure() {
+    let source = r#"
+dsl: choral/flows-v1-beta.2
+definition:
+  id: progress
+  steps:
+    - id: finish
+      needs: { checked: { from: check, require: success } }
+      input: { bind: null }
+      output: { bind: { $ref: '$input#' } }
+    - id: check
+      input: {}
+      output: { bind: false }
+"#;
+    let completed = replay(source, "false", &[]).unwrap();
+    assert_eq!(completed["succeededProcesses"], json!(["check", "finish"]));
+    assert_eq!(completed["deliveryJson"], "null");
+
+    let rejected = source.replace(
+        "input: { bind: null }",
+        "input: { bind: null, schema: { type: string } }",
+    );
+    let failed = replay(&rejected, "false", &[]).unwrap();
+    assert_eq!(failed["succeededProcesses"], json!(["check"]));
+    assert_eq!(
+        failed["failure"],
+        json!({"error":"input:contract","position":"finish"})
+    );
+    assert!(failed.get("deliveryJson").is_none());
+
+    let missing_output = source.replace("      output: { bind: false }", "");
+    assert_eq!(
+        replay(&missing_output, "false", &[])
+            .unwrap_err()
+            .to_string(),
+        "definition:schema"
+    );
+}
+
+#[test]
 fn pure_definitions_agree_with_the_original_entry_point() {
     let source = include_str!("../examples/boolean-handoff.yaml");
     let input = r#"{"approved":false}"#;
@@ -328,6 +378,7 @@ fn execution_inputs_remain_json_text() {
 fn only_named_protocol_objects_are_admitted() {
     for journal in [
         "version: 1\nfacts: []",
+        r#"{"version":0,"facts":[]}"#,
         r#"[1,[]]"#,
         r#"{"version":1,"facts":[[{},{}]]}"#,
         r#"{"version":1,"facts":[{"address":["review-v1","sample-42","register"],"event":{"kind":"dispatch"}}]}"#,

@@ -112,7 +112,7 @@ The grammar covers the full beta document shape. The pure entry points accept or
 
 ## Replayable calls and reviews
 
-`validate_execution(source)` returns a JSON inventory of the entry, potential delivery steps, all call positions and targets, and local submission positions. Resolve every listed target before starting an instance. `replay_execution(source, revision, instance, input_json, journal_json)` returns a JSON projection. Both functions take strings and return `Result<String, DefinitionError>`.
+`validate_execution(source)` returns a JSON inventory of the entry, potential delivery steps, all call positions and targets, and local submission positions. Resolve every listed target before starting an instance. `replay_execution(source, revision, instance, input_json, journal_json)` returns the current execution state as JSON. Both functions take strings and return `Result<String, DefinitionError>`.
 
 The host stores the immutable Definition revision and source, a unique instance ID, the exact entry input and the ordered version-1 journal. Supply the same values on recovery. Start with `{"version":1,"facts":[]}`. The projection is derived. The [review Definition](examples/review-handoff.yaml) and [ordered synthetic journal](tests/fixtures/review-journal.json) exercise registration, one addressed review, a formal Handoff, and required receipt registration.
 
@@ -122,6 +122,7 @@ let journal = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/
 let input = r#"{"matterId":"M-42","initialHandoffId":"H-0","amount":1.0000000000000001}"#;
 let projection = flows_dsl::replay_execution(source, "review-v1", "sample-42", input, journal)?;
 let result: serde_json::Value = serde_json::from_str(&projection).unwrap();
+assert_eq!(result["succeededProcesses"], serde_json::json!(["handoff"]));
 assert_eq!(result["status"], "completed");
 assert_eq!(result["deliveryJson"], r#"{"amount":1.0000000000000001,"matterId":"M-42","predecessor":"H-0","receipt":"R-1"}"#);
 # Ok::<(), flows_dsl::DefinitionError>(())
@@ -195,7 +196,9 @@ Serialize admissions per instance, for example with a transaction that compares 
 
 A submission ID identifies one fact at its original address. Equal JSON values for a known identity replay idempotently, including after closure. Changed content conflicts. Two distinct IDs with equal content each contribute one result while the wait accepts input. An invalid, early, or newly arriving late submission is rejected. Call outcomes are immutable per call address. Repeat malformed return text verbatim to replay that outcome.
 
-The projection lists calls, waits with admission readiness and adopted count, selected Watcher exits, and tolerated failure addresses. `deliveryJson` appears when the selected ordinary terminal output becomes available, including the string `"null"` for an actual JSON null. It remains visible if required work later fails. Only `status: "completed"` establishes successful completion. A closed or failed instance cannot admit new work. Preserve all fields ending in `Json` as text throughout host storage.
+Every projection contains `status`, `calls`, `waits`, `exits`, `tolerated`, and `succeededProcesses`. Waits include admission readiness and adopted count. Exits identify the chosen Watcher exits, and `tolerated` lists the addresses of tolerated call failures. A failed execution includes `failure` with the position and error. `deliveryJson` appears when the selected ordinary terminal output becomes available, including the string `"null"` for an actual JSON null. It remains visible if required work later fails. Only `status: "completed"` establishes successful completion. A closed or failed instance cannot admit new work. Preserve all fields ending in `Json` as text throughout host storage.
+
+`succeededProcesses` lists each successful top-level `kind: "process"` step ID once, in the order returned by `execution_topology`. Beta.2 requires each Process to declare `output.bind`. Success counts even if its value is `null` or no formal delivery is available yet. Its ID remains visible after a later step fails. An empty array means the prefix establishes no Process successes. In the review example, the array becomes `["handoff"]` as soon as the review submission is accepted, while receipt registration is still pending.
 
 ### Replay slice and bounds
 

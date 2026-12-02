@@ -11,7 +11,7 @@ use crate::{
     parse_json, values::same_json,
 };
 
-const VERSION: u32 = 1;
+const JOURNAL_VERSION: u32 = 1;
 const MAX_FACTS: usize = 256;
 const MAX_JOURNAL_BYTES: usize = 4 * 1024 * 1024;
 // Even a reply consisting entirely of JSON control characters fits this reservation.
@@ -48,7 +48,7 @@ pub(crate) fn inventory(document: &Value) -> Result<String> {
         _ => None,
     };
     let mut inventory = json!({
-        "version": VERSION, "profile": DEFINITION_PROFILE, "id": plan.id,
+        "version": 1, "profile": DEFINITION_PROFILE, "id": plan.id,
         "entry": plan.entry().id, "delivery": delivery,
         "calls": calls, "submissions": submissions,
     });
@@ -63,8 +63,9 @@ pub(crate) fn inventory(document: &Value) -> Result<String> {
     Ok(inventory.to_string())
 }
 
-/// Replay a versioned journal against its immutable source, revision, instance and entry input.
-/// Returns the current projection as JSON. Applying or replaying facts never invokes a procedure.
+/// Replay a version-1 journal against its immutable source, revision, instance and entry input.
+/// The JSON projection includes successful top-level Process IDs in topology order.
+/// Applying or replaying facts never invokes a procedure.
 /// See the crate README for the journal, dispatch reservation and transaction protocol.
 pub fn replay_execution(
     source: &str,
@@ -82,7 +83,7 @@ pub fn replay_execution(
         return Err(execution("journal_capacity"));
     }
     let journal: Journal = decode_object(journal_json)?;
-    if journal.version != VERSION || journal.facts.len() > MAX_FACTS {
+    if journal.version != JOURNAL_VERSION || journal.facts.len() > MAX_FACTS {
         return Err(execution("journal"));
     }
     let entry = plan.entry();
@@ -558,6 +559,7 @@ impl<'a, 's> Run<'a, 's> {
         let mut waits = Vec::new();
         let mut tolerated = Vec::new();
         let mut exits = BTreeMap::new();
+        let mut succeeded_processes = Vec::new();
         for &i in &self.plan.order {
             let step = &self.plan.steps[i];
             match (&step.operation, &self.states[i]) {
@@ -582,6 +584,9 @@ impl<'a, 's> Run<'a, 's> {
                     waits.push(json!({"address":self.address(&w.position(step.id)), "accepting":matches!(self.states[i],State::Open{..}),"count":count}));
                 }
                 (_, State::Tolerated) => tolerated.push(self.address(step.id)),
+                (Operation::Pure, State::Succeeded { .. }) => {
+                    succeeded_processes.push(step.id);
+                }
                 (
                     _,
                     State::Succeeded {
@@ -593,8 +598,21 @@ impl<'a, 's> Run<'a, 's> {
                 _ => {}
             }
         }
-        let mut result = json!({"version":VERSION,"status":if self.failure.is_some() {"failed"} else if calls.is_empty() && waits.is_empty() {"completed"} else {"waiting"},
-            "calls":calls,"waits":waits,"tolerated":tolerated,"exits":exits});
+        let status = if self.failure.is_some() {
+            "failed"
+        } else if calls.is_empty() && waits.is_empty() {
+            "completed"
+        } else {
+            "waiting"
+        };
+        let mut result = json!({
+            "status": status,
+            "calls": calls,
+            "waits": waits,
+            "tolerated": tolerated,
+            "exits": exits,
+            "succeededProcesses": succeeded_processes,
+        });
         if let Some((i, e)) = self.failure {
             result["failure"] = json!({"position":self.plan.steps[i].id,"error":e.to_string()});
         }
@@ -609,5 +627,27 @@ impl<'a, 's> Run<'a, 's> {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_progress_depends_only_on_success_state() {
+        let document = parse_document(
+            "dsl: choral/flows-v1-beta.2\ndefinition:\n  id: flow\n  steps:\n    - id: check\n      input: {}\n      output: {bind: true}",
+        ).unwrap();
+        let plan = compile_execution(&document).unwrap();
+        let mut run = Run::new(&plan, "r", "i", Value::Null);
+        // Exercise the projector directly. Beta.2 requires an output binding on authored Processes.
+        run.states[0] = State::Succeeded {
+            output: None,
+            exit: None,
+        };
+        let projection = run.projection();
+        assert_eq!(projection["succeededProcesses"], json!(["check"]));
+        assert!(projection.get("deliveryJson").is_none());
     }
 }

@@ -39,6 +39,14 @@ fn applied_delivers_only_the_index_reply_and_closed_never_enqueues() {
         let journal = facts(path);
         for n in 0..=journal.len() {
             let snapshot = replay(SOURCE, &journal[..n]).unwrap();
+            assert_eq!(
+                snapshot["succeededProcesses"],
+                if path == "closed" && n == journal.len() {
+                    json!(["closeProposal"])
+                } else {
+                    json!([])
+                }
+            );
             let twice: Vec<_> = journal[..n].iter().chain(&journal[..n]).cloned().collect();
             assert_eq!(replay(SOURCE, &twice).unwrap(), snapshot);
             if n < journal.len() {
@@ -158,10 +166,11 @@ fn exclusion_propagates_through_ordinary_work_and_success_dependencies() {
     );
     for path in ["closed", "applied"] {
         let journal = facts(path);
-        assert_eq!(
-            replay(&chained, &journal).unwrap(),
-            replay(SOURCE, &journal).unwrap()
-        );
+        let mut expected = replay(SOURCE, &journal).unwrap();
+        if path == "applied" {
+            expected["succeededProcesses"] = json!(["finalIndex"]);
+        }
+        assert_eq!(replay(&chained, &journal).unwrap(), expected);
     }
 
     // This terminal has no formal output. It owes work only on the named exit.
