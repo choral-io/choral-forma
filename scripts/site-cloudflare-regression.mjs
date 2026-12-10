@@ -25,8 +25,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-import ts from "typescript";
-
 import {
     artifactFile,
     bootstrap,
@@ -42,7 +40,7 @@ import {
 import { expectedStaticBrowserAssertions } from "./static-navigation-browser-scenarios.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const wrangler = resolve(root, "node_modules", ".bin", "wrangler");
+const miniflareHost = fileURLToPath(new URL("./site-miniflare-host.mjs", import.meta.url));
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
 const pass = /^(passed|warning)$/u;
@@ -57,41 +55,41 @@ function assertOutside(directory, path, description) {
 
 export async function readHostConfig(path) {
     const content = await readFile(path);
-    const parsed = ts.parseConfigFileTextToJson(path, content.toString());
-    assert(!parsed.error && parsed.config, "Unable to read deployment configuration");
-    const config = parsed.config;
+    const configSha256 = sha256(content);
+    const { default: deployment, siteAssetsDirectory } = await import(`${pathToFileURL(path)}?sha256=${configSha256}`);
+    assert(deployment && Object.keys(deployment).every((key) => key === "worker"), "Expected a static deployment");
+    const config = deployment.worker;
     const deploymentFields = new Set([
-        "$schema",
         "name",
-        "compatibility_date",
-        "compatibility_flags",
-        "workers_dev",
-        "preview_urls",
-        "routes",
+        "compatibilityDate",
+        "compatibilityFlags",
+        "workersDev",
+        "previewUrls",
+        "domains",
         "assets",
     ]);
-    const assetFields = new Set(["directory", "not_found_handling", "html_handling"]);
+    const assetFields = new Set(["notFoundHandling", "htmlHandling"]);
     assert(
-        Object.keys(config).every((key) => deploymentFields.has(key)),
+        config && Object.keys(config).every((key) => deploymentFields.has(key)),
         "Production configuration is not asset-only",
     );
     assert(
         config.assets && Object.keys(config.assets).every((key) => assetFields.has(key)),
         "Unexpected Cloudflare assets configuration",
     );
-    assert(typeof config.compatibility_date === "string" && typeof config.assets.directory === "string");
+    assert(typeof config.compatibilityDate === "string" && typeof siteAssetsDirectory === "string");
     const local = {
-        compatibility_date: config.compatibility_date,
-        compatibility_flags: config.compatibility_flags ?? [],
+        compatibilityDate: config.compatibilityDate,
+        compatibilityFlags: config.compatibilityFlags ?? [],
         assets: {
-            html_handling: config.assets.html_handling,
-            not_found_handling: config.assets.not_found_handling,
+            htmlHandling: config.assets.htmlHandling,
+            notFoundHandling: config.assets.notFoundHandling,
         },
     };
     return {
         local,
-        configuredDirectory: resolve(dirname(path), config.assets.directory),
-        configSha256: sha256(content),
+        configuredDirectory: resolve(dirname(path), siteAssetsDirectory),
+        configSha256,
         localHostConfigSha256: sha256(JSON.stringify(local)),
     };
 }
@@ -139,7 +137,7 @@ export async function verifyReport(options) {
     }
     assert.equal(report.cleanup?.status, "passed");
     assert.deepEqual(report.failures, []);
-    for (const key of ["forma", "wrangler", "playwright", "chromium"]) assert(report.versions?.[key]);
+    for (const key of ["forma", "miniflare", "playwright", "chromium"]) assert(report.versions?.[key]);
     if (report.localSource) {
         assert.notEqual(process.env.GITHUB_ACTIONS, "true", "Local worktree evidence cannot authorize CI deployment");
         assert.deepEqual(
@@ -305,47 +303,31 @@ async function stopService(processId, closed) {
     }
 }
 
-function hostEnvironment(temporary) {
+function hostEnvironment() {
     return {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:CLOUDFLARE_|CF_)/u.test(key))),
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_LOG: "log",
-        WRANGLER_LOG_PATH: resolve(temporary, "wrangler-logs"),
+        DO_NOT_TRACK: "1",
     };
 }
 
 async function withHost(context, directory, name, operation) {
     const { temporary, host, signal } = context;
     signal.throwIfAborted();
-    const configuration = resolve(temporary, `${name}-wrangler.json`);
+    const configuration = resolve(temporary, `${name}-miniflare.json`);
     await writeFile(
         configuration,
         JSON.stringify({
             ...host.local,
             name: `forma-site-regression-${name}`,
-            workers_dev: false,
-            preview_urls: false,
             assets: { ...host.local.assets, directory },
         }),
     );
     return withLocalService(
         context,
         name,
-        wrangler,
+        process.execPath,
         temporary,
-        (address) => [
-            "dev",
-            "--local",
-            "--ip",
-            "127.0.0.1",
-            "--port",
-            String(address),
-            "--config",
-            configuration,
-            "--persist-to",
-            resolve(temporary, `${name}-state`),
-            "--show-interactive-dev-session=false",
-        ],
+        (address) => [miniflareHost, configuration, String(address)],
         operation,
     );
 }
@@ -356,7 +338,7 @@ async function withLocalService(context, name, binary, cwd, args, operation) {
     const origin = `http://127.0.0.1:${address}`;
     const child = spawn(binary, args(address), {
         cwd,
-        env: hostEnvironment(temporary),
+        env: hostEnvironment(),
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
     });
@@ -511,7 +493,7 @@ async function browserProbe(context, origin, name, data, samples, fixture) {
             detached: true,
             stdio: ["ignore", output.fd, output.fd],
             env: {
-                ...hostEnvironment(temporary),
+                ...hostEnvironment(),
                 FORMA_CLOUDFLARE_BROWSER_INPUT: input,
                 FORMA_SITE_CHROMIUM: options.chromiumExecutable,
                 PLAYWRIGHT_JSON_OUTPUT_FILE: report,
@@ -961,21 +943,17 @@ async function executeGate(options, signal) {
         const { binding, data, host } = await candidateBinding(options);
         Object.assign(report, binding);
         const context = { options, host, temporary, signal, processes: report.cleanup.processes };
-        for (const binary of [options.formaBin, options.chromiumExecutable, wrangler]) {
+        for (const binary of [options.formaBin, options.chromiumExecutable]) {
             await access(binary, constants.X_OK);
         }
-        for (const [key, bin] of [
-            ["forma", options.formaBin],
-            ["wrangler", wrangler],
-        ]) {
-            const { stdout, stderr } = await command(bin, ["--version"], {
-                cwd: temporary,
-                signal,
-                env: hostEnvironment(temporary),
-            });
-            report.versions[key] = stdout.trim() || stderr.trim().split("\n")[0];
-            assert(report.versions[key], `Version missing for ${key}`);
-        }
+        const { stdout, stderr } = await command(options.formaBin, ["--version"], {
+            cwd: temporary,
+            signal,
+            env: hostEnvironment(),
+        });
+        report.versions.forma = stdout.trim() || stderr.trim().split("\n")[0];
+        assert(report.versions.forma, "Version missing for forma");
+        report.versions.miniflare = require("miniflare/package.json").version;
         report.versions.playwright = require("@playwright/test/package.json").version;
         for (const [name, run] of [
             ["positive", positiveGroup],
@@ -1095,7 +1073,7 @@ export function missingInputs(values, verifyOnly) {
 export async function localGateInputs(values, environment = process.env, signal) {
     const filled = { ...values };
     filled["forma-bin"] ??= resolve(root, "target", "debug", process.platform === "win32" ? "forma.exe" : "forma");
-    filled.config ??= resolve(root, "wrangler.jsonc");
+    filled.config ??= resolve(root, "cloudflare.config.ts");
     filled.report ??= resolve(localDirectory, "report.json");
     filled["source-sha"] ??= (await execute("git", ["rev-parse", "HEAD"], { cwd: root, signal })).stdout.trim();
     filled["chromium-executable"] ??=

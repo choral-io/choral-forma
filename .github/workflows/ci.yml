@@ -181,7 +181,7 @@ jobs:
             --forma-bin "${GITHUB_WORKSPACE}/target/debug/forma" \
             --artifact-dir "${GITHUB_WORKSPACE}/dist/site" \
             --source-sha "${GITHUB_SHA}" \
-            --config "${GITHUB_WORKSPACE}/wrangler.jsonc" \
+            --config "${GITHUB_WORKSPACE}/cloudflare.config.ts" \
             --chromium-executable "${FORMA_SITE_CHROMIUM}" \
             --report "${RUNNER_TEMP}/forma-static-site-verification.json"
 
@@ -194,7 +194,6 @@ jobs:
             ${{ runner.temp }}/forma-static-site-verification.json
             ${{ runner.temp }}/forma-cloudflare-*/*-service.log
             ${{ runner.temp }}/forma-cloudflare-*/*-browser/**
-            ${{ runner.temp }}/forma-cloudflare-*/wrangler-logs/**
 
       - name: Upload static site verification report
         uses: actions/upload-artifact@v7
@@ -503,7 +502,7 @@ jobs:
           node scripts/site-cloudflare-regression.mjs --verify-only \
             --artifact-dir "${GITHUB_WORKSPACE}/dist/site" \
             --source-sha "${GITHUB_SHA}" \
-            --config "${GITHUB_WORKSPACE}/wrangler.jsonc" \
+            --config "${GITHUB_WORKSPACE}/cloudflare.config.ts" \
             --report "${RUNNER_TEMP}/forma-static-site-verification/forma-static-site-verification.json"
 
       - name: Deploy static assets to Cloudflare
@@ -513,7 +512,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-          WRANGLER_SEND_METRICS: "false"
+          DO_NOT_TRACK: "1"
         run: |
           set -euo pipefail
           current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"

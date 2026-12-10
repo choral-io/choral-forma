@@ -30,13 +30,13 @@ const artifactId = "b".repeat(64);
 const sourceSha = process.env.GITHUB_ACTIONS === "true" ? process.env.GITHUB_SHA : "a".repeat(40);
 const target = { kind: "home", id: "home", path: "/", sourcePath: ".forma.md", outputPath: "index.html" };
 const configSource =
-    '{"compatibility_date":"2026-07-28","assets":{"directory":"site","html_handling":"drop-trailing-slash","not_found_handling":"404-page",},}\n';
+    'export const siteAssetsDirectory = "./site";\nexport default { worker: { compatibilityDate: "2026-07-28", assets: { htmlHandling: "drop-trailing-slash", notFoundHandling: "404-page" } } };\n';
 
 async function fixture(t) {
     const root = await mkdtemp(join(tmpdir(), "forma-site-report-test-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const artifactDir = join(root, "site");
-    const config = join(root, "wrangler.jsonc");
+    const config = join(root, "cloudflare.config.ts");
     const report = join(root, "report.json");
     const dataPath = `-/data/${artifactId}`;
     const bootstrap = {
@@ -84,7 +84,7 @@ async function fixture(t) {
         groups: Object.fromEntries(
             ["positive", "negative", "candidate"].map((name) => [name, { status: "passed", assertions: 1 }]),
         ),
-        versions: { forma: "forma", wrangler: "4.162.0", playwright: "0.1.24", chromium: "Chromium" },
+        versions: { forma: "forma", miniflare: "5.20261207.1", playwright: "0.1.24", chromium: "Chromium" },
     };
     await writeFile(report, JSON.stringify(valid));
     return { root, artifactDir, config, report, sourceSha, valid };
@@ -267,7 +267,7 @@ test("a browser runner that exits zero after the outer deadline is rejected", as
 });
 
 test("names every input a gate or verify-only run lacks", () => {
-    assert.deepEqual(missingInputs({ config: "wrangler.jsonc" }, true), ["artifact-dir", "source-sha", "report"]);
+    assert.deepEqual(missingInputs({ config: "cloudflare.config.ts" }, true), ["artifact-dir", "source-sha", "report"]);
     assert.deepEqual(missingInputs({}, false), [
         "forma-bin",
         "artifact-dir",
@@ -284,7 +284,7 @@ test("fills a local gate run with the repository's tools and pinned Chromium", a
     assert.equal(filled["chromium-executable"], chromium.executablePath());
     assert.equal(filled["artifact-dir"], "site");
     assert.equal(filled["source-sha"], sourceSha);
-    assert.match(filled.config, /wrangler\.jsonc$/u);
+    assert.match(filled.config, /cloudflare\.config\.ts$/u);
     assert.deepEqual(missingInputs(filled, false), []);
 
     const environment = { FORMA_SITE_CHROMIUM: "env-chrome" };

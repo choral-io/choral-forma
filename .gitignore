@@ -10,7 +10,7 @@ lerna-debug.log*
 .local/
 .playwright-cli/
 .pnpm-store/
-.wrangler/
+.cloudflare/
 target/
 node_modules/
 .vscode-test/

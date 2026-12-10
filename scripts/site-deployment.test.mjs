@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import cloudflare, { siteAssetsDirectory } from "../cloudflare.config.ts";
+
 import {
     environmentName,
     hasTrigger,
@@ -12,50 +14,42 @@ import {
     trigger,
 } from "./workflow-contract.mjs";
 
-const [gitignore, packageJsonSource, pnpmWorkspace, workflow, wranglerSource] = await Promise.all(
-    [
-        "../.gitignore",
-        "../package.json",
-        "../pnpm-workspace.yaml",
-        "../.github/workflows/ci.yml",
-        "../wrangler.jsonc",
-    ].map(async (path) => await readFile(new URL(path, import.meta.url), "utf8")),
+const [gitignore, packageJsonSource, pnpmWorkspace, workflow] = await Promise.all(
+    ["../.gitignore", "../package.json", "../pnpm-workspace.yaml", "../.github/workflows/ci.yml"].map(
+        async (path) => await readFile(new URL(path, import.meta.url), "utf8"),
+    ),
 );
 
 const packageJson = JSON.parse(packageJsonSource);
-const wrangler = JSON.parse(wranglerSource.replace(/,\s*([}\]])/gu, "$1"));
+const { worker } = cloudflare;
 const ci = parseWorkflow(workflow, "ci.yml");
 const deploy = job(ci, "deploy-site");
 
 test("configures an asset-only Cloudflare Worker with one production custom domain", () => {
-    assert.equal(wrangler.name, "choral-forma-site");
-    assert.equal(wrangler.compatibility_date, "2026-07-28");
-    assert.equal(wrangler.workers_dev, false);
-    assert.equal(wrangler.preview_urls, false);
-    assert.deepEqual(wrangler.assets, {
-        directory: "./dist/site",
-        not_found_handling: "404-page",
-        html_handling: "drop-trailing-slash",
+    assert.equal(worker.name, "choral-forma-site");
+    assert.equal(worker.compatibilityDate, "2026-07-28");
+    assert.equal(worker.workersDev, false);
+    assert.equal(worker.previewUrls, false);
+    assert.deepEqual(worker.assets, {
+        notFoundHandling: "404-page",
+        htmlHandling: "drop-trailing-slash",
     });
-    assert.equal("main" in wrangler, false);
-    assert.deepEqual(wrangler.routes, [
-        {
-            pattern: "forma.choral.io",
-            custom_domain: true,
-        },
-    ]);
-    assert.equal("kv_namespaces" in wrangler, false);
-    assert.equal("images" in wrangler, false);
+    assert.equal(siteAssetsDirectory, "./dist/site");
+    assert.deepEqual(worker.domains, ["forma.choral.io"]);
+    assert.equal("entrypoint" in worker, false);
+    assert.equal("env" in worker, false);
+    assert.equal("images" in worker, false);
 });
 
-test("constrains Wrangler updates and keeps its platform binary installation explicit", () => {
-    // Major upgrades require deployment compatibility review; minor and patch versions may advance.
-    assert.match(packageJson.devDependencies.wrangler, /^~4\.\d+\.\d+$/u);
-    assert.equal(packageJson.scripts["site:deploy"], "wrangler deploy");
-    assert.equal(packageJson.scripts["site:deploy:dry-run"], "wrangler deploy --dry-run");
+test("pins the Cloudflare CLI and local runtime and allows Workerd installation", () => {
+    assert.match(packageJson.devDependencies.cf, /^1\.\d+\.\d+$/u);
+    assert.match(packageJson.devDependencies.miniflare, /^5\.\d+\.\d+$/u);
+    assert.equal("wrangler" in packageJson.devDependencies, false);
+    assert.equal(packageJson.scripts["site:deploy"], `cf deploy ${siteAssetsDirectory}`);
+    assert.equal(packageJson.scripts["site:deploy:dry-run"], `cf deploy ${siteAssetsDirectory} --dry-run`);
     assert.match(pnpmWorkspace, /^  workerd: true$/mu);
     assert.match(gitignore, /^\/dist\/$/mu);
-    assert.match(gitignore, /^\.wrangler\/$/mu);
+    assert.match(gitignore, /^\.cloudflare\/$/mu);
 });
 
 test("automatically deploys only a fully successful main push", () => {
@@ -116,5 +110,5 @@ test("binds the named static artifact to the current remote main commit", () => 
 
 test("keeps Cloudflare credentials in environment secrets", () => {
     assert.deepEqual(secretReferences(deploy), ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]);
-    assert.doesNotMatch(JSON.stringify(wrangler), /account_id|api_token/u);
+    assert.doesNotMatch(JSON.stringify(cloudflare), /account_?id|api_?token/iu);
 });
