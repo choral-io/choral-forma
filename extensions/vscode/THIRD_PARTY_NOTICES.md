@@ -20,7 +20,7 @@ THE SOFTWARE IS PROVIDED _AS IS_, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Lucide Icons
 
-The Forma VS Code extension includes selected SVG paths from `lucide-react@1.88.0`. Only the icons used by the extension are distributed, including the selected Lucide React icons in the temporal preview bundle.
+The Forma VS Code extension includes selected SVG paths from `lucide-react@1.89.0`. Only the icons used by the extension are distributed, including the selected Lucide React icons in the temporal preview bundle.
 
 ISC License
 
@@ -98,7 +98,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Glob matching
 
-The extension host bundles `minimatch@11.0.10` and `@isaacs/nonrecursive-glob-match@1.1.0`. Both use the following license.
+The extension host bundles `minimatch@11.0.12` and `@isaacs/nonrecursive-glob-match@1.1.0`. Both use the following license.
 
 ### Blue Oak Model License
 
