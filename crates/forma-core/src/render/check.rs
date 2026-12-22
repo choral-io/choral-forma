@@ -85,10 +85,24 @@ fn check_query_root(
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some(query) = value.and_then(Value::as_mapping) else {
-        return;
-    };
-    if query.contains_key("source") {
+    let Some(query) = value else { return };
+    check_query_sources(query, field, path, diagnostics);
+    if query.get("op").is_some() || query.get("field").is_some() {
+        diagnostics.push(
+            Diagnostic::error(
+                "view.queryInvalid",
+                "Put query predicates inside all, any or not.",
+            )
+            .with_path(path)
+            .with_location(frontmatter_field_location(field)),
+        );
+    }
+}
+
+// QueryNode discards unknown keys. Walk only query branches in the original
+// YAML so a predicate's value can still contain arbitrary data named source.
+fn check_query_sources(node: &Value, field: &str, path: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if node.get("source").is_some() {
         diagnostics.push(
             Diagnostic::error(
                 "view.queryInvalid",
@@ -98,15 +112,17 @@ fn check_query_root(
             .with_location(frontmatter_field_location(&format!("{field}.source"))),
         );
     }
-    if query.contains_key("op") || query.contains_key("field") {
-        diagnostics.push(
-            Diagnostic::error(
-                "view.queryInvalid",
-                "Put query predicates inside all, any or not.",
-            )
-            .with_path(path)
-            .with_location(frontmatter_field_location(field)),
-        );
+    for group in ["all", "any", "not"] {
+        if let Some(children) = node.get(group).and_then(Value::as_sequence) {
+            for (index, child) in children.iter().enumerate() {
+                check_query_sources(
+                    child,
+                    &format!("{field}.{group}[{index}]"),
+                    path,
+                    diagnostics,
+                );
+            }
+        }
     }
 }
 

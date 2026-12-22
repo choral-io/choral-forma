@@ -1,6 +1,6 @@
 use forma_core::{
-    Diagnostic, DiagnosticSeverity, OperationStatus, check_workspace, discover_workspace,
-    load_workspace,
+    Diagnostic, DiagnosticLocation, DiagnosticSeverity, OperationStatus, check_workspace,
+    discover_workspace, load_workspace,
 };
 use std::{
     fs,
@@ -538,6 +538,48 @@ fn source_paths_and_misplaced_queries_are_check_only() {
         "view.queryInvalid",
     );
     ws.view("mode: list\nsource: {type: pages, include: ['unknown/**/*.{md,mdx}']}\nquery: {description: Empty}", "");
+    ws.clean();
+}
+
+#[test]
+fn nested_query_sources_are_reported_without_inspecting_predicate_values() {
+    let ws = Workspace::new();
+    let query = "all: [{field: fields.state, op: exists}, {any: [{not: [{field: fields.hidden, op: exists, source: {type: pages, include: ['archive/**']}}]}]}]";
+    for (definition, prefix) in [
+        (format!("mode: list\nquery: {{{query}}}"), "query"),
+        (
+            format!(
+                "mode: kanban\nkanban:\n  columns:\n    - id: first\n      label: First\n    - id: next\n      label: Next\n      query: {{{query}}}"
+            ),
+            "kanban.columns[1].query",
+        ),
+    ] {
+        ws.view(&definition, "");
+        let check = check_workspace(&ws.0);
+        assert_eq!(check.status, OperationStatus::Failed, "{check:?}");
+        assert_eq!(check.diagnostics.len(), 1);
+        let error = &check.diagnostics[0];
+        assert_eq!(error.code, "view.queryInvalid");
+        assert_eq!(error.path.as_deref(), Some("control/board.md"));
+        assert_eq!(
+            error.location,
+            Some(DiagnosticLocation::Frontmatter {
+                field: format!("{prefix}.all[1].any[0].not[0].source"),
+                index: None,
+            })
+        );
+        assert!(discover_workspace(&ws.0).unwrap().diagnostics.is_empty());
+    }
+    ws.view(
+        "mode: list
+source: {type: pages, include: ['archive/**']}
+query:
+  all:
+    - field: fields.source
+      op: equals
+      value: {source: data, any: [{source: nested}]}",
+        "",
+    );
     ws.clean();
 }
 
