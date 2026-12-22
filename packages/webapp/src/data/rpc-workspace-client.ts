@@ -29,7 +29,6 @@ import type {
     DashboardSpace,
     DashboardTaxonomy,
     DashboardView,
-    DashboardViewFieldValue,
     DashboardViewProjection,
     DashboardViewProjectionItem,
     DashboardViewRender,
@@ -38,7 +37,7 @@ import type {
     WorkspaceDashboardContext,
     WorkspaceHealth,
 } from "./workspace-client";
-import { latestUpdatedAt, mapEntryRelations } from "./workspace-client";
+import { latestUpdatedAt, mapEntryRelations, mapKanbanCard, mapViewFields } from "./workspace-client";
 
 export class RouteReadError extends Error {
     readonly code: "route.generationMismatch" | "route.unavailable" | "route.superseded";
@@ -558,11 +557,7 @@ function mapViewProjection(
     if (render.kind === "kanban") {
         return {
             kind: "kanban",
-            card: {
-                titleField: render.card.titleField,
-                subtitleFields: render.card.subtitleFields ?? [],
-                badgeFields: render.card.badgeFields ?? [],
-            },
+            card: mapKanbanCard(render.card),
             columns: render.columns.map((column) => ({
                 id: column.id,
                 icon: column.icon,
@@ -631,30 +626,10 @@ function mapViewProjectionItem(
         fields: Object.fromEntries(
             Object.entries(item.fields ?? {}).map(([key, value]) => [key, formatViewField(key, value)]),
         ),
-        rawFields: Object.fromEntries(
-            Object.entries(item.fields ?? {}).map(([key, value]) => [key, mapViewField(value, entriesByPath)]),
-        ),
+        rawFields: mapViewFields(item.fields, entriesByPath),
         path: item.path,
         title: item.title ?? entry?.title ?? item.path,
     };
-}
-
-function mapViewField(
-    value: ViewRenderFieldValue,
-    entriesByPath: ReadonlyMap<string, DashboardEntry>,
-): DashboardViewFieldValue {
-    const mapReference = (reference: { path: string; title: string }) => ({
-        ...reference,
-        routePath: entriesByPath.get(reference.path)?.routePath,
-    });
-
-    if (value.kind === "reference") {
-        return { kind: "reference", reference: mapReference(value.reference) };
-    }
-    if (value.kind === "referenceList") {
-        return { kind: "referenceList", references: value.references.map(mapReference) };
-    }
-    return value;
 }
 
 function formatViewField(key: string, value: ViewRenderFieldValue): string {

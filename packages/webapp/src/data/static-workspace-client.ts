@@ -1,5 +1,12 @@
 import { formatRelativeDateTime } from "@/lib/date-time";
-import type { CalendarProjection, GanttProjection, ReferenceEdge, ViewRenderDocument } from "@choral-forma/shared";
+import type {
+    CalendarProjection,
+    GanttProjection,
+    ReferenceEdge,
+    ViewRenderDocument,
+    ViewRenderItem,
+    ViewRenderOutput,
+} from "@choral-forma/shared";
 
 import { stringifyStaticFieldValue } from "./static-field-value";
 import { canonicalRoutePath } from "./static-route-target";
@@ -27,7 +34,13 @@ import type {
     WorkspaceDashboardContext,
     WorkspaceHealth,
 } from "./workspace-client";
-import { createWorkspaceDashboardContext, latestUpdatedAt, mapEntryRelations } from "./workspace-client";
+import {
+    createWorkspaceDashboardContext,
+    latestUpdatedAt,
+    mapEntryRelations,
+    mapKanbanCard,
+    mapViewFields,
+} from "./workspace-client";
 
 type StaticStatus = "passed" | "warning" | "failed";
 
@@ -150,7 +163,7 @@ export interface StaticViewData extends StaticViewSummary {
 }
 
 type TableProjection = Extract<DashboardViewProjection, { kind: "table" }>;
-type KanbanProjection = Extract<DashboardViewProjection, { kind: "kanban" }>;
+type KanbanProjection = Extract<ViewRenderOutput, { kind: "kanban" }>;
 type GraphProjection = Extract<DashboardViewProjection, { kind: "graph" }>;
 
 export class StaticWorkspaceClient implements WorkspaceClient {
@@ -615,7 +628,7 @@ function mapViewProjection(
         }[];
         return {
             kind: "kanban",
-            card: projection.card as KanbanProjection["card"],
+            card: mapKanbanCard(projection.card as KanbanProjection["card"]),
             columns: columns.map((column) => ({
                 ...column,
                 items: mapViewItems(column.items ?? [], entriesByPath),
@@ -645,9 +658,9 @@ function mapViewItems(
     entriesByPath: ReadonlyMap<string, DashboardEntry>,
 ): DashboardViewProjectionItem[] {
     return items.map((item) => {
-        const value = item as { path: string; title?: string; fields?: Record<string, DashboardViewFieldValue> };
+        const value = item as ViewRenderItem;
         const entry = entriesByPath.get(value.path);
-        const rawFields = value.fields ?? {};
+        const rawFields = mapViewFields(value.fields, entriesByPath);
         return {
             entryId: entry?.id,
             routePath: entry?.routePath,

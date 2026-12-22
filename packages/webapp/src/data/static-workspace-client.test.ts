@@ -464,6 +464,65 @@ describe("StaticWorkspaceClient", () => {
         });
     });
 
+    it.each([
+        { titleField: "fields.title" },
+        { titleField: "fields.title", subtitleFields: ["fields.summary"] },
+        { titleField: "fields.title", badgeFields: ["fields.priority"] },
+        { titleField: "fields.title", subtitleFields: ["fields.summary"], badgeFields: ["fields.priority"] },
+    ])("normalizes omitted Kanban card fields for %j", async (card) => {
+        const view = { ...dashboard.views[0], mode: "kanban" };
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((path: string) => {
+                if (path === `${dataBaseUrl}/dashboard.json`) return json({ ...dashboard, views: [view] });
+                if (path === `${dataBaseUrl}/${viewDataPath}`)
+                    return json({ ...view, projection: { kind: "kanban", card, columns: [] } });
+                return new Response(null, { status: 404 });
+            }),
+        );
+        const client = new StaticWorkspaceClient(config());
+        const { projection } = await client.getViewRender(".forma/views/notes.md", await contextFor(client));
+        expect(projection).toEqual({
+            kind: "kanban",
+            card: { subtitleFields: [], badgeFields: [], ...card },
+            columns: [],
+        });
+    });
+
+    it("resolves scalar and list references through the manifest before enhancing a table", async () => {
+        const view = { ...dashboard.views[0], mode: "table" };
+        const one = { path: "notes/one.md", title: "One" };
+        const missing = { path: "notes/missing.md", title: "Missing" };
+        const fields = {
+            owner: { kind: "reference", reference: one },
+            related: { kind: "referenceList", references: [one, missing] },
+        };
+        const projection = {
+            kind: "table",
+            columns: [
+                { field: "owner", label: "Owner" },
+                { field: "related", label: "Related" },
+            ],
+            items: [{ path: "notes/another.md", fields }],
+        };
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((path: string) => {
+                if (path === `${dataBaseUrl}/dashboard.json`) return json({ ...dashboard, views: [view] });
+                if (path === `${dataBaseUrl}/${viewDataPath}`) return json({ ...view, projection });
+                return new Response(null, { status: 404 });
+            }),
+        );
+        const client = new StaticWorkspaceClient(config());
+        const result = await client.getViewRender(".forma/views/notes.md", await contextFor(client));
+        if (result.projection.kind !== "table") throw new Error("expected Table projection");
+        const linked = { ...one, routePath: "/notes/one.md" };
+        expect(result.projection.items[0]?.rawFields).toEqual({
+            owner: { kind: "reference", reference: linked },
+            related: { kind: "referenceList", references: [linked, missing] },
+        });
+    });
+
     it("keeps an empty Kanban list field empty instead of rendering JSON brackets", async () => {
         const kanbanView = { ...dashboard.views[0], mode: "kanban" };
         vi.stubGlobal(

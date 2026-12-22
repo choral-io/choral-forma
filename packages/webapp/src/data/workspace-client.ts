@@ -4,6 +4,10 @@ import type {
     GanttProjection,
     ReferenceEdge,
     ViewDocumentHeadings,
+    ViewRenderFieldValue,
+    ViewRenderItem,
+    ViewRenderOutput,
+    ViewRenderReference,
 } from "@choral-forma/shared";
 
 export type WorkspaceHealth = "healthy" | "warning" | "failed";
@@ -232,6 +236,23 @@ export type DashboardViewFieldValue =
     | { kind: "reference"; reference: DashboardViewReference }
     | { kind: "referenceList"; references: DashboardViewReference[] };
 
+export function mapViewFields(
+    fields: ViewRenderItem["fields"],
+    entriesByPath: ReadonlyMap<string, DashboardEntry>,
+): Record<string, DashboardViewFieldValue> {
+    const mapReference = (reference: ViewRenderReference): DashboardViewReference => ({
+        ...reference,
+        routePath: entriesByPath.get(reference.path)?.routePath,
+    });
+    const mapField = (value: ViewRenderFieldValue): DashboardViewFieldValue => {
+        if (value.kind === "reference") return { kind: "reference", reference: mapReference(value.reference) };
+        if (value.kind === "referenceList")
+            return { kind: "referenceList", references: value.references.map(mapReference) };
+        return value;
+    };
+    return Object.fromEntries(Object.entries(fields ?? {}).map(([key, value]) => [key, mapField(value)]));
+}
+
 export interface DashboardGraphNode {
     space: string;
     entryId?: string;
@@ -312,6 +333,16 @@ export type DashboardViewProjection =
           nodes: DashboardGraphNode[];
           legend: DashboardGraphLegendItem[];
       };
+
+export function mapKanbanCard(
+    card: Extract<ViewRenderOutput, { kind: "kanban" }>["card"],
+): Extract<DashboardViewProjection, { kind: "kanban" }>["card"] {
+    return {
+        titleField: card.titleField,
+        subtitleFields: card.subtitleFields ?? [],
+        badgeFields: card.badgeFields ?? [],
+    };
+}
 
 export interface DashboardViewRender {
     document: {
