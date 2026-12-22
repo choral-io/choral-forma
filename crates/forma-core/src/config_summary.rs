@@ -370,7 +370,7 @@ fn summarize_view(view: &IndexView, include_sources: bool) -> ConfigViewSummary 
     }
 }
 
-fn content_group_source_path<'a>(
+pub(crate) fn content_group_source_path<'a>(
     model: &'a ResolvedWorkspaceModel,
     group_id: &str,
 ) -> Option<&'a str> {

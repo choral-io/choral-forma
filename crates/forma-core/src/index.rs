@@ -25,7 +25,7 @@ use crate::routes::{
     DIRECTORY_INDEX_NAME, DirectoryIntroduction, RouteDirectory, directory_content_mounts,
     is_reserved_document_source, route_directories,
 };
-use crate::schema::{parse_space_schema, validate_schema_value};
+use crate::schema::parse_space_schema;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +196,14 @@ pub(crate) struct DiscoveryRuntime {
 }
 
 impl DiscoveryRuntime {
+    pub(crate) fn resolve_template_reference(
+        &self,
+        raw: &str,
+        field: &SemanticReferenceField,
+    ) -> Result<ResolveResult, String> {
+        self.path_index.resolve_field(raw, field)
+    }
+
     pub(crate) fn resolve_author_document(&self, target: &str, source_path: &str) -> ResolveResult {
         self.path_index.resolve_author_document(target, source_path)
     }
@@ -268,6 +276,10 @@ pub fn discover_loaded_workspace(workspace: &FormaWorkspace) -> Discovery {
 pub(crate) fn discover_loaded_workspace_with_runtime(
     workspace: &FormaWorkspace,
 ) -> (Discovery, DiscoveryRuntime) {
+    discover_impl(workspace, false)
+}
+
+fn discover_impl(workspace: &FormaWorkspace, checking: bool) -> (Discovery, DiscoveryRuntime) {
     let config = &workspace.config;
     let mut diagnostics = workspace.diagnostics.clone();
 
@@ -336,11 +348,12 @@ pub(crate) fn discover_loaded_workspace_with_runtime(
                 .value
                 .as_ref()
                 .unwrap_or(&Value::Null);
-            diagnostics.extend(validate_schema_value(
+            diagnostics.extend(crate::schema::validate_entry_value(
                 config,
                 &schema,
                 frontmatter_value,
                 entry.path.clone(),
+                checking,
             ));
             let ref_fields = collect_semantic_reference_fields(config, &workspace.model, &schema);
             let document_references =
@@ -572,10 +585,11 @@ fn reference_occurrence_index(
 
 pub fn check_workspace(root: impl AsRef<Path>) -> CheckResult {
     let root = root.as_ref();
-    let mut diagnostics = match load_workspace(root) {
+    let mut diagnostics = match crate::config::load_workspace_for_check(root) {
         Ok(workspace) => {
-            let discovery = discover_loaded_workspace(&workspace);
+            let (discovery, runtime) = discover_impl(&workspace, true);
             let mut diagnostics = discovery.diagnostics;
+            diagnostics.extend(crate::schema::check_create_templates(&workspace, &runtime));
             diagnostics.extend(workspace_skill_diagnostics(
                 &workspace.root,
                 &workspace.config,
@@ -976,6 +990,10 @@ fn supported_language_suffixes(config: &WorkspaceConfig) -> Vec<LanguageSuffix> 
     suffixes
 }
 
+pub(crate) fn is_language_variant_path(config: &WorkspaceConfig, path: &str) -> bool {
+    language_variant_canonical_path(path, &supported_language_suffixes(config)).is_some()
+}
+
 fn language_variant_canonical_path(
     path: &str,
     language_suffixes: &[LanguageSuffix],
@@ -1231,29 +1249,25 @@ fn resolve_frontmatter_ref_value(
     let Some(raw_target) = value.as_str() else {
         return;
     };
-    let mut target = raw_target.trim().to_string();
-    let should_transform = !is_explicit_path_reference(&target);
-    if should_transform && let Some(transform) = field.transform.as_deref() {
-        match apply_reference_transform(transform, &target) {
-            Ok(transformed) => target = transformed,
-            Err(message) => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "entryRef.transformFailed",
-                        "Reference input transform failed.",
-                    )
-                    .with_path(source_path)
-                    .with_location(DiagnosticLocation::Frontmatter {
-                        field: field.field.clone(),
-                        index,
-                    })
-                    .with_actual(message),
-                );
-                return;
-            }
+    let resolution = match path_index.resolve_field(raw_target, field) {
+        Ok(result) => result,
+        Err(message) => {
+            diagnostics.push(
+                Diagnostic::error(
+                    "entryRef.transformFailed",
+                    "Reference input transform failed.",
+                )
+                .with_path(source_path)
+                .with_location(DiagnosticLocation::Frontmatter {
+                    field: field.field.clone(),
+                    index,
+                })
+                .with_actual(message),
+            );
+            return;
         }
-    }
-    match path_index.resolve(&target, field.space.as_deref()) {
+    };
+    match resolution {
         ResolveResult::Resolved(target_path) => {
             let span = document_references
                 .iter()
@@ -1604,6 +1618,23 @@ impl PathIndex {
             by_basename,
             by_space,
         }
+    }
+
+    fn resolve_field(
+        &self,
+        raw: &str,
+        field: &SemanticReferenceField,
+    ) -> Result<ResolveResult, String> {
+        let target = raw.trim();
+        if !is_explicit_path_reference(target)
+            && let Some(transform) = field.transform.as_deref()
+        {
+            return Ok(self.resolve(
+                &apply_reference_transform(transform, target)?,
+                field.space.as_deref(),
+            ));
+        }
+        Ok(self.resolve(target, field.space.as_deref()))
     }
 
     fn resolve(&self, raw_target: &str, space: Option<&str>) -> ResolveResult {

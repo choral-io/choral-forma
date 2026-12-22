@@ -330,7 +330,15 @@ struct TermCreateDefinition {
 }
 
 pub fn load_workspace(root: impl AsRef<Path>) -> Result<FormaWorkspace, ConfigError> {
-    let root = root.as_ref();
+    load_workspace_impl(root.as_ref(), false)
+}
+
+// Keep preflight diagnostics out of browsing, rendering and creation.
+pub(crate) fn load_workspace_for_check(root: &Path) -> Result<FormaWorkspace, ConfigError> {
+    load_workspace_impl(root, true)
+}
+
+fn load_workspace_impl(root: &Path, checking: bool) -> Result<FormaWorkspace, ConfigError> {
     let config_path = resolve_config_file(root, FORMA_CONFIG_PATH)?;
 
     let root_text = read_config_text(&config_path, FORMA_CONFIG_PATH)?;
@@ -388,6 +396,9 @@ pub fn load_workspace(root: impl AsRef<Path>) -> Result<FormaWorkspace, ConfigEr
         if local_value.get("guidelines").is_some() {
             guideline_source_path = public_path.clone();
         }
+        if checking {
+            merge_provenance.record_provider_overrides(&config_value, &local_value);
+        }
         deep_merge_tracked(
             &mut config_value,
             local_value,
@@ -437,6 +448,7 @@ pub fn load_workspace(root: impl AsRef<Path>) -> Result<FormaWorkspace, ConfigEr
     let (taxonomies, terms, config_graph, node_diagnostics) = load_config_nodes(
         &config_text,
         &imported_config_paths,
+        checking,
         &mut types,
         &mut type_sources,
     )?;
@@ -479,6 +491,9 @@ pub fn load_workspace(root: impl AsRef<Path>) -> Result<FormaWorkspace, ConfigEr
         &mut diagnostics,
     );
     config.spaces = spaces;
+    if checking {
+        check_effective_config(&config, &config_value, &merge_provenance, &mut diagnostics);
+    }
     validate_guideline_sources(root, &guideline_sources, &mut diagnostics);
     diagnostics.extend(validate_config_paths(root, &config, &model));
     diagnostics.extend(validate_content_group_schemas(&config, &model));
@@ -494,6 +509,84 @@ pub fn load_workspace(root: impl AsRef<Path>) -> Result<FormaWorkspace, ConfigEr
         config_text: Arc::new(config_text),
         config_candidates: Arc::new(config_candidates),
     })
+}
+
+fn check_effective_config(
+    config: &WorkspaceConfig,
+    raw: &Value,
+    merge_provenance: &MergeProvenance,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut report = |diagnostic: Diagnostic, keys: &[String]| {
+        diagnostics.push(
+            diagnostic
+                .with_path(
+                    merge_provenance
+                        .writer_of(keys)
+                        .unwrap_or(FORMA_CONFIG_PATH),
+                )
+                .with_location(DiagnosticLocation::Config {
+                    field: keys.join("."),
+                }),
+        );
+    };
+    if config.schema_version != 1 {
+        report(unsupported_version(), &["schemaVersion".into()]);
+    }
+    if crate::schema::parse_timezone(&config.workspace.timezone).is_err() {
+        report(
+            Diagnostic::error(
+                "config.timezoneInvalid",
+                "Set workspace.timezone to a valid IANA timezone.",
+            ),
+            &["workspace".into(), "timezone".into()],
+        );
+    }
+    for (name, provider) in &config.runtime.values {
+        let invalid_transform = match crate::schema::runtime_provider_transform(provider) {
+            Some(transform) => crate::schema::Transform::parse(transform).is_err(),
+            // Unit providers ignore payload fields during deserialization.
+            // Only report the reserved transform key, not arbitrary metadata.
+            None => {
+                !raw["runtime"]["values"][name]["transform"].is_null()
+                    && !merge_provenance.superseded_transforms.contains(name)
+            }
+        };
+        if invalid_transform {
+            report(
+                Diagnostic::error(
+                    "transform.failed",
+                    format!("Unsupported transform at runtime.values.{name}.transform."),
+                ),
+                &[
+                    "runtime".into(),
+                    "values".into(),
+                    name.clone(),
+                    "transform".into(),
+                ],
+            );
+        }
+        if let RuntimeValueProvider::GitConfig { key, .. } = provider
+            && key.trim().is_empty()
+        {
+            report(
+                Diagnostic::error(
+                    "config.runtimeKeyInvalid",
+                    format!("Set a Git configuration key for runtime value {name}."),
+                ),
+                &[
+                    "runtime".into(),
+                    "values".into(),
+                    name.clone(),
+                    "key".into(),
+                ],
+            );
+        }
+    }
+}
+
+fn unsupported_version() -> Diagnostic {
+    Diagnostic::warning("config.schemaVersionUnsupported","This version of Forma supports configuration schemaVersion 1. Check compatibility before editing.").with_expected("1")
 }
 
 fn reject_legacy_root_include(config_file: &ConfigFile, path: &str) -> Result<(), ConfigError> {
@@ -515,6 +608,7 @@ type LoadedConfigNodes = (
 fn load_config_nodes(
     config_text: &BTreeMap<String, String>,
     imported_config_paths: &[String],
+    checking: bool,
     types: &mut BTreeMap<String, SemanticType>,
     type_sources: &mut BTreeMap<String, ConfigProvenance>,
 ) -> Result<LoadedConfigNodes, ConfigError> {
@@ -553,6 +647,23 @@ fn load_config_nodes(
         .collect::<BTreeSet<_>>();
 
     for (public_path, mut frontmatter, node) in parsed_nodes {
+        if checking
+            && matches!(
+                node.kind.as_deref(),
+                Some("taxonomy" | "term" | "view" | "types")
+            )
+            && !referenced_template_paths.contains(&public_path)
+            && let Some(version) = frontmatter.get("schemaVersion")
+            && version.as_u64() != Some(1)
+            && version.as_str() != Some("1")
+        {
+            diagnostics.push(unsupported_version().with_path(&public_path).with_location(
+                DiagnosticLocation::Frontmatter {
+                    field: "schemaVersion".into(),
+                    index: None,
+                },
+            ));
+        }
         let has_explicit_type_kind = node.kind.as_deref() == Some("types");
         // A plain configuration file without `kind` already contributed its types while
         // imported configuration was assembled, so merging them again would report a
@@ -993,9 +1104,31 @@ fn markdown_frontmatter_value(contents: &str, public_path: &str) -> Result<Value
 struct MergeProvenance {
     /// Key segments to the public path of the file that last wrote it.
     writers: BTreeMap<Vec<String>, String>,
+    superseded_transforms: BTreeSet<String>,
 }
 
 impl MergeProvenance {
+    // Deep merge preserves payload keys when a provider changes kind. A unit
+    // provider ignores that old payload, but a new explicit transform is invalid.
+    fn record_provider_overrides(&mut self, base: &Value, overlay: &Value) {
+        let Some(values) = overlay["runtime"]["values"].as_mapping() else {
+            return;
+        };
+        for (key, provider) in values {
+            let Some(name) = key.as_str() else { continue };
+            let previous = &base["runtime"]["values"][name];
+            if provider.get("transform").is_some() {
+                self.superseded_transforms.remove(name);
+            } else if previous["kind"].as_str().is_some()
+                && provider["kind"].as_str().is_some()
+                && provider["kind"] != previous["kind"]
+                && !previous["transform"].is_null()
+            {
+                self.superseded_transforms.insert(name.to_owned());
+            }
+        }
+    }
+
     fn record(&mut self, key_path: &[String], public_path: &str) {
         if key_path.is_empty() {
             return;
@@ -1396,7 +1529,7 @@ fn push_required_file_diagnostic(
     }
 }
 
-fn resolve_configured_file(
+pub(crate) fn resolve_configured_file(
     root: &Path,
     path: &WorkspacePath,
 ) -> Result<PathBuf, WorkspaceBoundaryError> {
@@ -1415,7 +1548,7 @@ fn configured_path_boundary_diagnostic(field: &str, value: &str) -> Diagnostic {
     .with_actual(value.to_string())
 }
 
-fn is_markdown_path(path: &str) -> bool {
+pub(crate) fn is_markdown_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())

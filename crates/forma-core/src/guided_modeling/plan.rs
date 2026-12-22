@@ -119,6 +119,25 @@ fn path(value: &str) -> Result<WorkspacePath> {
     WorkspacePath::parse_config(value).map_err(convert)
 }
 
+// Preserve the existing gate for errors and other warnings. Check-only
+// advisories about existing declarations need not prevent a new slice.
+fn blocks_modeling(check: &crate::index::CheckResult) -> bool {
+    check
+        .diagnostics
+        .iter()
+        .any(|diagnostic| match diagnostic.severity {
+            crate::DiagnosticSeverity::Error => true,
+            crate::DiagnosticSeverity::Info => false,
+            crate::DiagnosticSeverity::Warning => !matches!(
+                diagnostic.code.as_str(),
+                "create.targetOutsideGroup"
+                    | "template.entryRefUnresolved"
+                    | "schema.dateImpossible"
+                    | "config.schemaVersionUnsupported"
+            ),
+        })
+}
+
 // Capture only explicit configuration inputs and the chosen content directory.
 // No repository-wide copy, Git state, credential store, or hidden privacy inference.
 fn snapshot(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<Snapshot> {
@@ -131,7 +150,7 @@ fn snapshot(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<
         ));
     }
     let baseline = check_workspace(root);
-    if baseline.status != OperationStatus::Passed {
+    if blocks_modeling(&baseline) {
         return Err(fail(format!(
             "Workspace check must pass before modeling: {:?}",
             baseline.diagnostics
@@ -310,7 +329,7 @@ fn verify(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<()
     // Called only on the private validation copy. A synthetic entry never enters
     // the user workspace, including verification after a successful apply.
     let check = check_workspace(root);
-    if check.status != OperationStatus::Passed {
+    if blocks_modeling(&check) {
         return Err(fail(format!(
             "Planned workspace check failed: {:?}",
             check.diagnostics
@@ -396,7 +415,7 @@ fn verify(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<()
     let after = check_workspace(root);
     if inspected.status != OperationStatus::Passed
         || listed.status != OperationStatus::Passed
-        || after.status != OperationStatus::Passed
+        || blocks_modeling(&after)
         || inspected.entry.space.as_deref() != Some(&choice.group_id)
         || !listed
             .entries
@@ -579,6 +598,29 @@ fn apply_validated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_only_advisories_do_not_prevent_modeling() {
+        let root = super::super::tests::Fixture::new();
+        crate::init_workspace(&root.0, "Study", "en", "UTC").unwrap();
+        let config = root.0.join(".forma.md");
+        let source = fs::read_to_string(&config).unwrap();
+        fs::write(
+            &config,
+            source.replace("schemaVersion: 1", "schemaVersion: 99"),
+        )
+        .unwrap();
+        let mut result = check_workspace(&root.0);
+        assert_eq!(result.status, OperationStatus::Warning);
+        prepare_plan(&root.0, &super::super::tests::observation()).unwrap();
+        assert!(!blocks_modeling(&result));
+        result.diagnostics.push(crate::Diagnostic::warning(
+            "config.unknownNodeKind",
+            "unexpected node",
+        ));
+        assert!(blocks_modeling(&result));
+    }
+
     #[cfg(unix)]
     #[test]
     fn apply_keeps_the_boundary_validated_before_a_workspace_alias_switch() {

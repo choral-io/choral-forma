@@ -6553,6 +6553,854 @@ imports:
     }
 
     #[test]
+    fn markdown_templates_reject_tagged_defaults_before_writing() {
+        let root = fixture_root("tagged-default");
+        copy_starter_workspace(&root);
+        let config = root.join(".forma/spaces/notes.md");
+        let original = fs::read_to_string(&config).unwrap();
+        let template = ".forma/spaces/templates/note.md";
+        fs::write(
+            root.join(template),
+            "---\ntitle: Example\nextra: '{{ input.summary }}'\n---\nBody",
+        )
+        .unwrap();
+        for default in ["!private value", "[{nested: !private value}]"] {
+            fs::write(
+                &config,
+                original.replace("default: \"\"", &format!("default: {default}")),
+            )
+            .unwrap();
+            let check = crate::check_workspace(&root);
+            assert!(
+                check
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "template.structuredInvalid"
+                        && d.path.as_deref() == Some(template)),
+                "{check:?}"
+            );
+            let inputs = BTreeMap::from([("title".into(), Value::from("Probe"))]);
+            for error in [
+                create_preview(&root, "notes", inputs.clone()).unwrap_err(),
+                create_entry(&root, "notes", inputs).unwrap_err(),
+            ] {
+                let diagnostic = super::operation_error_diagnostic(error);
+                assert_eq!(diagnostic.code, "template.structuredInvalid");
+                assert_eq!(diagnostic.path.as_deref(), Some(template));
+            }
+            assert!(!root.join("notes/probe.md").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_declarations_per_group_without_blocking_other_creates() {
+        let root = fixture_root("check-shared-template");
+        copy_starter_workspace(&root);
+        let path = ".forma/spaces/templates/note.md";
+        let tasks = root.join(".forma/spaces/tasks.md");
+        let original = fs::read_to_string(&tasks).unwrap();
+        fs::write(
+            &tasks,
+            original
+                .replace("templates/task.md", "templates/note.md")
+                .replace("    createdAt:", "    taskCreatedAt:"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(path),
+            "---\ntitle: '{{ input.title }}'\n---\n# {{ input.createdAt }}\n",
+        )
+        .unwrap();
+        let result = crate::check_workspace(&root);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.as_deref() == Some(path))
+            .collect();
+        assert_eq!(errors.len(), 1, "{result:?}");
+        assert_eq!(errors[0].code, "placeholder.unresolved");
+        assert!(errors[0].message.contains("tasks"));
+        assert_eq!(
+            errors[0].location,
+            Some(crate::DiagnosticLocation::Body {
+                line: Some(4),
+                column: Some(3)
+            })
+        );
+        assert!(load_workspace(&root).unwrap().diagnostics.is_empty());
+        assert!(!root.join("notes/probe.md").exists());
+        create_entry(
+            &root,
+            "notes",
+            BTreeMap::from([("title".into(), Value::from("Probe"))]),
+        )
+        .unwrap();
+        assert!(root.join("notes/probe.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_static_schema_and_placeholders_without_requiring_values() {
+        let root = fixture_root("check-template-values");
+        copy_starter_workspace(&root);
+        let config = root.join(".forma/spaces/notes.md");
+        let original = fs::read_to_string(&config).unwrap();
+        let path = ".forma/spaces/templates/note.md";
+        let check = || {
+            crate::check_workspace(&root)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.path.as_deref() == Some(path))
+                .collect::<Vec<_>>()
+        };
+        fs::write(&config, original.replace("default: \"\"", "default: 42")).unwrap();
+        let errors = check();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, "schema.type.invalid");
+        assert!(errors[0].message.contains("create.inputs.summary.default"));
+        assert_eq!(
+            errors[0].location,
+            Some(crate::DiagnosticLocation::Frontmatter {
+                field: "summary".into(),
+                index: None
+            })
+        );
+        fs::write(
+            &config,
+            original.replace("default: \"\"", "required: false"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(".forma/spaces/templates/unused.md"),
+            "---\na: [\n---\n",
+        )
+        .unwrap();
+        for template in [
+            "---\n# Heading\n[link](https://example.com)\n{{ input.title }}",
+            "---\ntitle: '{{ input.title }}'\nsummary: '{{ input.summary }}'\n---\n{{ runtime.values.currentDateTime }}",
+            "---\n# {{ input.ignored }}\ntitle: 'prefix {{ input.summary }}'\n---\n{{ input.summary }}",
+        ] {
+            fs::write(root.join(path), template).unwrap();
+            let result = crate::check_workspace(&root);
+            assert_eq!(result.summary.errors, 0, "{result:?}");
+        }
+        fs::write(root.join(path), "---\ntitle: 42\nextra: ['{{ runtime.values.missing }}']\n---\n正文 {{ unknown.name }} {{ input.title").unwrap();
+        let errors = check();
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert!(errors.iter().any(|d| d.code == "schema.type.invalid"));
+        assert!(errors.iter().any(|d| d.code == "placeholder.unclosed"));
+        assert!(errors.iter().any(|d| d.location
+            == Some(crate::DiagnosticLocation::Body {
+                line: Some(5),
+                column: Some(4)
+            })));
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("runtime.values.missing"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_distinguishes_typed_defaults_from_text_and_dynamic_fields() {
+        let root = fixture_root("check-template-defaults");
+        copy_starter_workspace(&root);
+        let config = root.join(".forma/spaces/notes.md");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(&config, original.replace("default: \"\"", "default: [one, two]")
+            .replace("  fields:\n", "  fields:\n    info:\n      type: object\n      fields:\n        tags:\n          required: true\n          type: list\n          items:\n            type: string\n    fixed:\n      type: const\n      value: [sample]\n")).unwrap();
+        let path = ".forma/spaces/templates/note.md";
+        let check = |template| {
+            fs::write(root.join(path), template).unwrap();
+            crate::check_workspace(&root).diagnostics
+        };
+        let valid = check(
+            "---\ninfo:\n  tags: '{{ input.summary }}'\nfixed: ['{{ input.title }}']\n---\n{{ runtime.values.currentUserId }}",
+        );
+        assert!(valid.is_empty(), "{valid:?}");
+        let errors = check("---\ninfo: {}\n---\n# {{ input.summary }}\n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == "schema.required" && d.message.contains("info.tags"))
+        );
+        assert!(errors.iter().any(|d| d.code == "placeholder.unresolved"
+            && d.message.contains("create.inputs.summary.default")));
+        let errors = check("---\ninfo:\n  tags: ['{{ input.title }}', 42]\n---\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("info.tags[1]"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn template_check_fixture(name: &str, fields: &str, inputs: &str) -> PathBuf {
+        let root = fixture_root(name);
+        fs::create_dir_all(root.join("config")).unwrap();
+        write_config(
+            &root,
+            "schemaVersion: 1\nworkspace: {name: Test, canonicalLanguage: en, supportedLanguages: [en], timezone: UTC}\nimports: ['config/*.md']\nruntime:\n  values:\n    today: {kind: currentDate}\n",
+        );
+        fs::write(
+            root.join("config/groups.md"),
+            "---\nschemaVersion: 1\nkind: taxonomy\nid: groups\nprojection: contentGroups\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("config/notes.md"),
+            format!(
+                "---
+schemaVersion: 1
+kind: term
+taxonomy: groups
+include: ['notes/**/*.md']
+schema:
+  type: object
+  fields:
+{fields}
+create:
+  directory: notes
+  filename: test.md
+  template: note.md
+  inputs:
+{inputs}
+---
+"
+            ),
+        )
+        .unwrap();
+        root
+    }
+
+    fn check_template_fields(root: &Path, fields: &str) -> Vec<Diagnostic> {
+        fs::write(root.join("note.md"), format!("---\n{fields}\n---\n")).unwrap();
+        crate::check_workspace(root).diagnostics
+    }
+
+    #[test]
+    fn check_template_recognizes_text_interpolation_without_guessing_dynamic_values() {
+        let root = template_check_fixture(
+            "check-interpolation",
+            "    count: {type: integer}
+    flags: {type: list, items: {type: boolean}}
+    fixed: {type: const, value: 42}
+    label: {type: const, value: 'item-42'}
+    day: {type: date}",
+            "    n: {default: 42}
+    title: {required: true}
+    optional: {}",
+        );
+        let valid = check_template_fields(
+            &root,
+            "count: '{{ input.n }}'
+flags: '{{ input.optional }}'
+label: 'item-{{ input.title }}'
+day: '2026-{{ input.title }}-01'",
+        );
+        assert!(valid.is_empty(), "{valid:?}");
+        for (field, text, code) in [
+            ("count", "prefix {{ input.n }}", "schema.type.invalid"),
+            ("count", "{{ input.title }} units", "schema.type.invalid"),
+            (
+                "flags",
+                "{{ input.title }}{{ input.n }}",
+                "schema.type.invalid",
+            ),
+            ("fixed", "4{{ input.title }}", "schema.const.invalid"),
+            ("count", "x{{ input.missing }}", "placeholder.unresolved"),
+        ] {
+            let errors = check_template_fields(&root, &format!("{field}: '{text}'"));
+            assert_eq!(errors.len(), 1, "{text}: {errors:?}");
+            assert_eq!(errors[0].code, code);
+            assert_eq!(errors[0].path.as_deref(), Some("note.md"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_compares_composite_constants_only_with_known_values() {
+        let root = template_check_fixture(
+            "check-const-defaults",
+            "    values: {type: const, value: [3]}
+    meta: {type: const, value: {counts: [5], label: 'item-5'}}
+    opaque: {type: const, value: ['{{ input.unused }}']}",
+            "    n: {default: 5}
+    data: {default: ['{{ input.unused }}']}
+    dynamic: {required: true}
+    optional: {}
+    slug: {default: Sample, transform: slugify}
+    derived: {default: '{{ input.n }}'}
+    unknown: {default: '{{ input.dynamic }}'}",
+        );
+        for fields in [
+            "values: ['{{ input.n }}']",
+            "values: ['{{ input.derived }}']",
+            "meta: {counts: ['{{ input.n }}'], label: 'other-{{ input.n }}'}",
+            "meta: {counts: [3], label: 'item-{{ input.n }}'}",
+        ] {
+            let errors = check_template_fields(&root, fields);
+            assert_eq!(errors.len(), 1, "{fields}: {errors:?}");
+            assert_eq!(errors[0].code, "schema.const.invalid");
+            assert!(errors[0].actual.is_none());
+        }
+        for fields in [
+            "meta: {counts: ['{{ input.n }}'], label: 'item-{{ input.n }}'}",
+            "opaque: '{{ input.data }}'",
+            "meta: {counts: [3], label: '{{ input.optional }}'}",
+            "values: ['{{ input.dynamic }}']",
+            "values: ['{{ input.unknown }}']",
+            "values: ['{{ input.slug }}']",
+            "values: ['{{ runtime.values.today }}']",
+        ] {
+            let errors = check_template_fields(&root, fields);
+            assert!(errors.is_empty(), "{fields}: {errors:?}");
+        }
+        let invalid = check_template_fields(&root, "values: ['{{ input.missing }}']");
+        assert_eq!(invalid.len(), 1);
+        assert_eq!(invalid[0].code, "placeholder.unresolved");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_compares_composite_consts_without_stripping_yaml_tags() {
+        let root = template_check_fixture(
+            "check-const-tags",
+            "    list: {type: const, value: !special [abc]}
+    object: {type: const, value: !special {name: abc}}
+    nested: {type: const, value: [!special preabc]}",
+            "    s: {default: abc}
+    optional: {}",
+        );
+        for fields in [
+            "list: ['{{ input.s }}']",
+            "object: {name: '{{ input.s }}'}",
+            "nested: ['pre{{ input.s }}']",
+        ] {
+            let errors = check_template_fields(&root, fields);
+            assert_eq!(errors.len(), 1, "{fields}: {errors:?}");
+            assert_eq!(errors[0].code, "schema.const.invalid");
+            let preview = create_preview(&root, "notes", BTreeMap::new()).unwrap();
+            assert_eq!(preview.diagnostics[0].code, errors[0].code);
+        }
+        assert!(check_template_fields(&root, "list: ['{{ input.optional }}']").is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_bounds_substitutions_across_a_composite_const() {
+        let mut inputs = "    x0: {default: a}".to_owned();
+        for i in 1..=20 {
+            let previous = format!("{{{{ input.x{} }}}}", i - 1);
+            inputs.push_str(&format!(
+                "\n    x{i}:\n      default: '{previous}{previous}'"
+            ));
+        }
+        let root = template_check_fixture(
+            "check-const-expansion",
+            "    meta: {type: const, value: {values: []}}
+    other: {type: const, value: [1]}",
+            &inputs,
+        );
+        // Each x20 contributes 1 MiB. Whole values and interpolated strings
+        // share one 8 MiB allowance across the nested list and its sibling.
+        let items = ["'{{ input.x20 }}'", "'item-{{ input.x20 }}'"].repeat(4);
+        let at_limit = format!("meta: {{values: [{}]}}", items.join(", "));
+        let errors = check_template_fields(&root, &at_limit);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code, "schema.const.invalid");
+        assert!(errors[0].actual.is_none());
+
+        let over_limit = format!(
+            "meta: {{values: [{}], extra: '{{{{ input.x20 }}}}'}}\nother: ['{{{{ input.x20 }}}}']",
+            items.join(", ")
+        );
+        let errors = check_template_fields(&root, &over_limit);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code, "schema.const.invalid");
+        assert!(errors[0].message.contains("`other`"));
+        assert!(errors[0].actual.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_nested_default_diagnostics_match_preview_and_creation() {
+        let root = template_check_fixture(
+            "check-nested-defaults",
+            "    info:
+      type: object
+      fields:
+        items:
+          type: list
+          items:
+            type: object
+            fields:
+              inner: {type: string, required: true}
+              tags: {type: list, items: {type: string}}",
+            "    rows:
+      default:
+        - {inner: valid}
+        - {inner: 42}
+        - {tags: [ok, false]}",
+        );
+        let checked = check_template_fields(&root, "info:\n  items: '{{ input.rows }}'");
+        let preview = create_preview(&root, "notes", BTreeMap::new()).unwrap();
+        for diagnostics in [&checked, &preview.diagnostics] {
+            assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+            for (code, field) in [
+                ("schema.type.invalid", "info.items[1].inner"),
+                ("schema.required", "info.items[2].inner"),
+                ("schema.type.invalid", "info.items[2].tags[1]"),
+            ] {
+                assert!(
+                    diagnostics.iter().any(|d| d.code == code
+                        && d.message.contains(field)
+                        && d.location
+                            == Some(crate::DiagnosticLocation::Frontmatter {
+                                field: field.into(),
+                                index: None,
+                            })),
+                    "{field}: {diagnostics:?}"
+                );
+            }
+        }
+        assert!(
+            checked
+                .iter()
+                .all(|d| d.actual.is_none() && d.message.contains("create.inputs.rows.default"))
+        );
+        let error = create_entry(&root, "notes", BTreeMap::new()).unwrap_err();
+        assert_eq!(
+            super::operation_error_diagnostic(error).location,
+            preview.diagnostics[0].location
+        );
+        assert!(!root.join("notes/test.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_detects_default_cycles_without_following_data_or_runtime_values() {
+        let root = template_check_fixture(
+            "template-default-cycles",
+            "    label: {type: string}",
+            "    a: {default: 'prefix {{ input.external }} {{ input.b }}'}
+    b: {default: '{{ input.c }}'}
+    c: {default: '{{ input.a }}'}
+    external: {required: true}
+    self: {default: '{{ input.self }}'}
+    opaque: {default: ['{{ input.opaque }}']}
+    alias: {default: '{{ input.external }} {{ runtime.values.today }}'}
+    reuse: {default: '{{ input.alias }}-{{ input.alias }}'}",
+        );
+        let errors = check_template_fields(&root, "label: '{{ input.alias }}'");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        for name in ["c", "self"] {
+            assert!(
+                errors.iter().any(|d| d.code == "placeholder.cycle"
+                    && d.path.as_deref() == Some("config/notes.md")
+                    && d.location
+                        == Some(crate::DiagnosticLocation::Config {
+                            field: format!("create.inputs.{name}.default"),
+                        })),
+                "{errors:?}"
+            );
+        }
+        let inputs = BTreeMap::from([
+            ("external".into(), Value::from("ok")),
+            ("b".into(), Value::from("provided")),
+            ("self".into(), Value::from("override")),
+        ]);
+        assert!(
+            create_preview(&root, "notes", inputs)
+                .unwrap()
+                .target
+                .writable
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_resolves_constants_and_chained_string_defaults_once() {
+        let root = template_check_fixture(
+            "template-known-values",
+            "    count: {type: integer}
+    label: {type: const, value: 'n=42'}
+    tags: {type: list, items: {type: string}}
+    text: {type: string}",
+            "    alias: {default: '{{ input.numeric }}'}
+    numeric: {default: '{{ runtime.values.number }}'}
+    composite: {default: 'n={{ input.alias }}'}
+    dynamic: {default: '{{ runtime.values.today }}'}
+    external: {required: true}
+    unknown: {default: '{{ input.external }}'}",
+        );
+        let path = root.join(".forma.md");
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            config.replace(
+                "    today:",
+                "    number: {kind: const, value: 42}
+    labels: {kind: const, value: ['{{ input.opaque }}', private-marker]}
+    today:",
+            ),
+        )
+        .unwrap();
+        let valid = check_template_fields(
+            &root,
+            "count: '{{ runtime.values.number }}'
+label: '{{ input.composite }}'
+tags: '{{ runtime.values.labels }}'
+text: '{{ input.alias }}'",
+        );
+        assert!(valid.is_empty(), "{valid:?}");
+        let inputs = BTreeMap::from([("external".into(), Value::from("ok"))]);
+        let preview = create_preview(&root, "notes", inputs.clone()).unwrap();
+        assert_eq!(preview.status, OperationStatus::Passed);
+        let fields = preview.content.frontmatter.unwrap();
+        assert_eq!(fields["text"], "42");
+        assert_eq!(fields["tags"][0], "{{ input.opaque }}");
+        let errors = check_template_fields(
+            &root,
+            "count: '{{ input.alias }}'
+text: '{{ runtime.values.labels }}'",
+        );
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors
+                .iter()
+                .all(|d| d.code == "schema.type.invalid" && d.actual.is_none())
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("runtime.values.labels"))
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("create.inputs.alias.default"))
+        );
+        assert!(!format!("{errors:?}").contains("private-marker"));
+        assert_eq!(
+            create_preview(&root, "notes", inputs).unwrap().status,
+            OperationStatus::Failed
+        );
+        let valid = check_template_fields(
+            &root,
+            "count: '{{ input.unknown }}'\ntext: '{{ input.dynamic }}'",
+        );
+        assert!(valid.is_empty(), "{valid:?}");
+        fs::write(root.join("note.md"), "Labels: {{ runtime.values.labels }}").unwrap();
+        let errors = crate::check_workspace(&root).diagnostics;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, "placeholder.unresolved");
+        assert!(errors[0].message.contains("runtime.values.labels"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_validates_transform_declarations_without_resolving_providers() {
+        let root = template_check_fixture(
+            "template-transform-inputs",
+            "    label: {type: string}",
+            "    label: {required: true, transform: unsupported}
+    names: {default: [private-default], transform: slugify}
+    source: {required: true}
+    derived: {default: '{{ input.source }}', transform: slugify}
+    valid: {default: 42, transform: slugify}",
+        );
+        let path = root.join(".forma.md");
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            config.replace(
+                "    today:",
+                "    bad: {kind: const, value: [private-const], transform: slugify}
+    unused: {kind: const, value: [unused], transform: slugify}
+    dynamic: {kind: gitConfig, key: forma.test, transform: bogus}
+    today:",
+            ),
+        )
+        .unwrap();
+        let errors = check_template_fields(
+            &root,
+            "label: '{{ input.label }}'
+bad: '{{ runtime.values.bad }}'
+user: '{{ runtime.values.dynamic }}'
+valid: '{{ input.valid }}'
+derived: '{{ input.derived }}'",
+        );
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        for (field, code) in [
+            ("create.inputs.label.transform", "transform.failed"),
+            ("create.inputs.names.transform", "transform.invalidInput"),
+        ] {
+            assert!(
+                errors.iter().any(|d| d.code == code
+                    && d.path.as_deref() == Some("config/notes.md")
+                    && d.location
+                        == Some(crate::DiagnosticLocation::Config {
+                            field: field.into()
+                        })),
+                "{errors:?}"
+            );
+        }
+        assert!(errors.iter().any(|d| d.code == "transform.failed"
+            && d.message.contains("runtime.values.dynamic.transform")));
+        assert!(errors.iter().any(|d| d.code == "transform.invalidInput"
+            && d.message.contains("runtime.values.bad.transform")));
+        assert!(!format!("{errors:?}").contains("private-"));
+        assert!(load_workspace(&root).unwrap().diagnostics.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_rejects_only_provable_body_frontmatter() {
+        let root = template_check_fixture(
+            "template-body-frontmatter",
+            "    title: {type: string}",
+            "    separator: {default: '---'}
+    alias: {default: '{{ input.separator }}'}
+    heading: {required: true}
+    full: {default: \"---\\ntitle: Hidden\\n---\\nBody\"}",
+        );
+        let path = root.join(".forma.md");
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            config.replace(
+                "    today:",
+                "    marker: {kind: const, value: '---'}\n    today:",
+            ),
+        )
+        .unwrap();
+        let inputs = BTreeMap::from([("heading".into(), Value::from("Probe"))]);
+        for template in [
+            "{{ input.separator }}\ntitle: Example\n---\n# Document",
+            "{{ input.full }}",
+            "{{ input.alias }}\r\ntitle: {{ input.heading }}\r\n---\r\n# {{ input.heading }}",
+            "{{ runtime.values.marker }}\nanything\n{{ input.separator }}\n{{ runtime.values.today }}",
+            "---\n# Hello\n{{ input.separator }}",
+        ] {
+            fs::write(root.join("note.md"), template).unwrap();
+            let errors = crate::check_workspace(&root).diagnostics;
+            assert_eq!(errors.len(), 1, "{template} {errors:?}");
+            assert_eq!(errors[0].code, "template.structuredInvalid");
+            assert_eq!(errors[0].path.as_deref(), Some("note.md"));
+            assert_eq!(
+                errors[0].location,
+                Some(crate::DiagnosticLocation::Body {
+                    line: Some(1),
+                    column: Some(1)
+                })
+            );
+            let error = create_preview(&root, "notes", inputs.clone()).unwrap_err();
+            assert_eq!(
+                super::operation_error_diagnostic(error).code,
+                errors[0].code
+            );
+            assert!(create_entry(&root, "notes", inputs.clone()).is_err());
+            assert!(!root.join("notes/test.md").exists());
+        }
+        for template in [
+            "{{ input.heading }}\ntitle: Example\n---\n",
+            "{{ input.separator }}\n# Heading\n---{{ input.heading }}",
+            "{{ input.separator }}\n# Heading\n  ---\n",
+            "{{ input.separator }}\n# Heading\n{{ input.heading }}---\n",
+            "---\ntitle: '{{ input.heading }}'\n---\n{{ input.full }}",
+            "***\n{{ input.full }}",
+        ] {
+            fs::write(root.join("note.md"), template).unwrap();
+            let errors = crate::check_workspace(&root).diagnostics;
+            assert!(errors.is_empty(), "{template} {errors:?}");
+            assert!(
+                create_preview(&root, "notes", inputs.clone())
+                    .unwrap()
+                    .target
+                    .writable
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_preserves_provable_delimiters_in_partial_defaults() {
+        let root = template_check_fixture(
+            "template-partial-defaults",
+            "    title: {type: string}
+    data: {type: const, value: [expected]}",
+            r#"    heading: {required: true}
+    wrapper: {default: "---\ntitle: {{ input.heading }}\n---\nBody"}
+    alias: {default: '{{ input.wrapper }}'}
+    start: {default: "---\r\ntitle: {{ input.heading }}"}
+    end: {default: "{{ input.heading }}\r\n---  \r\n"}
+    maybe: {default: "---{{ input.heading }}\ntext\n---"}
+    suffix: {default: "---\ntext\n{{ input.heading }}---"}
+    slug: {default: '{{ input.wrapper }}', transform: slugify}"#,
+        );
+        let inputs = BTreeMap::from([("heading".into(), Value::from("Probe"))]);
+        for template in [
+            "{{ input.wrapper }}",
+            "{{ input.alias }}",
+            "{{ input.start }}\r\n---\r\n",
+            "---\r\n{{ input.end }}",
+            "{{ input.start }}\r\n{{ input.end }}",
+        ] {
+            fs::write(root.join("note.md"), template).unwrap();
+            let errors = crate::check_workspace(&root).diagnostics;
+            assert_eq!(errors.len(), 1, "{template}: {errors:?}");
+            assert_eq!(errors[0].code, "template.structuredInvalid");
+            assert!(errors[0].actual.is_none());
+            let error = create_preview(&root, "notes", inputs.clone()).unwrap_err();
+            assert_eq!(
+                super::operation_error_diagnostic(error).code,
+                errors[0].code
+            );
+            assert!(create_entry(&root, "notes", inputs.clone()).is_err());
+            assert!(!root.join("notes/test.md").exists());
+        }
+        let mut overridden = inputs.clone();
+        overridden.insert("wrapper".into(), Value::from("Safe body"));
+        fs::write(root.join("note.md"), "{{ input.alias }}").unwrap();
+        assert!(
+            create_preview(&root, "notes", overridden)
+                .unwrap()
+                .target
+                .writable
+        );
+
+        for template in [
+            "{{ input.maybe }}",
+            "{{ input.suffix }}",
+            "{{ input.slug }}",
+            "***\n{{ input.alias }}",
+            "---\ntitle: Document\n---\n{{ input.alias }}",
+        ] {
+            fs::write(root.join("note.md"), template).unwrap();
+            let errors = crate::check_workspace(&root).diagnostics;
+            assert!(errors.is_empty(), "{template}: {errors:?}");
+            assert!(
+                create_preview(&root, "notes", inputs.clone())
+                    .unwrap()
+                    .target
+                    .writable
+            );
+        }
+        // Partially known text must never become a literal for schema comparisons.
+        let errors =
+            check_template_fields(&root, "data: ['{{ input.alias }}', 'x{{ input.start }}']");
+        assert!(errors.is_empty(), "{errors:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_template_config_references_and_unreadable_files() {
+        let root = fixture_root("check-template-config");
+        copy_starter_workspace(&root);
+        let source = ".forma/spaces/notes.md";
+        let config = root.join(source);
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            &config,
+            original
+                .replace("input.slug", "input.missing")
+                .replace("input.title", "runtime.values.missing")
+                .replace(
+                    "directory: \"notes\"",
+                    "directory: \"notes/{{ input.folder }}\"",
+                ),
+        )
+        .unwrap();
+        let path = ".forma/spaces/templates/note.md";
+        fs::write(root.join(path), [0xff]).unwrap();
+        let result = crate::check_workspace(&root);
+        for field in [
+            "create.filename",
+            "create.directory",
+            "create.inputs.slug.default",
+        ] {
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "placeholder.unresolved"
+                        && d.path.as_deref() == Some(source)
+                        && d.location
+                            == Some(crate::DiagnosticLocation::Config {
+                                field: field.into()
+                            })),
+                "{result:?}"
+            );
+        }
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "template.unreadable" && d.path.as_deref() == Some(path))
+        );
+        fs::remove_file(root.join(path)).unwrap();
+        let result = crate::check_workspace(&root);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "config.templateMissing")
+        );
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "template.unreadable")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn markdown_templates_reject_invalid_metadata_before_writing() {
+        let root = fixture_root("invalid-markdown-template");
+        copy_starter_workspace(&root);
+        let path = ".forma/spaces/templates/note.md";
+        for template in [
+            "---\ntitle: [\n---\nBody",
+            "---\ntitle: '{{ input.title }}'\nBody",
+            "---\r\n# metadata\r\ntitle: [\r\n",
+            "---\n? title\n: Test\n",
+            "---\r\n# metadata\r\n? title\r\n: '{{ input.title }}'\r\n",
+            "---\n{\"title\":\"test\"}\n",
+            "---\n- '{{ input.title }}'\n---\nBody",
+            "---\n'{{ input.title }}': bad\n---\n",
+            "---\n!tag title: value\n---\n",
+            "---\ntitle: !tag value\n---\n",
+            "---\nitems: [!tag value]\n---\n",
+            "---\n!tag {title: Sample}\n---\n",
+            "---\ntitle: {{ input.title }}\n---\n",
+        ] {
+            fs::write(root.join(path), template).unwrap();
+            let check = crate::check_workspace(&root);
+            assert!(
+                check
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "template.structuredInvalid"
+                        && d.path.as_deref() == Some(path)),
+                "{check:?}"
+            );
+            let inputs = BTreeMap::from([("title".into(), Value::String("Review".into()))]);
+            for error in [
+                create_preview(&root, "notes", inputs.clone()).unwrap_err(),
+                create_entry(&root, "notes", inputs).unwrap_err(),
+            ] {
+                let diagnostic = super::operation_error_diagnostic(error);
+                assert_eq!(diagnostic.code, "template.structuredInvalid", "{template}");
+                assert_eq!(diagnostic.path.as_deref(), Some(path));
+            }
+            assert!(!root.join("notes/review.md").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn create_preview_reports_the_configuration_diagnostic_that_blocks_it() {
         let root = fixture_root("create-blocked-by-config");
         copy_starter_workspace(&root);

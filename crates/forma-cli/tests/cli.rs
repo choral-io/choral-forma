@@ -1571,6 +1571,34 @@ fn check_json_prints_direct_operation_result() {
 }
 
 #[test]
+fn check_reports_unquoted_template_placeholders_before_creation() {
+    let root = fixture_root("check-template");
+    copy_starter_workspace(&root);
+    let path = ".forma/spaces/templates/note.md";
+    std::fs::write(root.join(path), "---\ntitle: {{ input.title }}\n---\n").unwrap();
+    let output = forma(&root).args(["check", "--json"]).output().unwrap();
+    assert!(!output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["status"], "failed");
+    let diagnostic = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["path"] == path)
+        .unwrap();
+    assert_eq!(diagnostic["code"], "template.structuredInvalid");
+    assert_eq!(diagnostic["location"]["field"], "title");
+    let output = forma(&root).arg("check").output().unwrap();
+    assert!(!output.status.success());
+    let plain = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        plain.contains(path) && plain.contains("Quote") && plain.contains("title"),
+        "{plain}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn config_inspect_rejects_config_without_frontmatter() {
     let root = fixture_root("config-without-frontmatter");
     std::fs::create_dir_all(&root).unwrap();

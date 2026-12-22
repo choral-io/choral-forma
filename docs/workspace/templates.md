@@ -73,6 +73,22 @@ Quote placeholders in YAML. A placeholder occupying a whole value preserves its 
 
 If a declared optional input is absent and its placeholder occupies an entire mapping value, Forma omits the field. Explicit `null` stays `null` and may fail schema validation. Missing values inside text, sequence items or the Markdown body are errors.
 
+## Checking Templates
+
+Run `forma check --json` after upgrading or editing a template. Forma checks the Markdown files referenced by `create.template` and validates each content group's placeholder names against its declared inputs and runtime values. This includes the directory, filename and string defaults. A shared template must work with each group that uses it.
+
+The check catches invalid frontmatter, unquoted whole-value placeholders, missing required fields in a mapping and schema mismatches in statically known values. For example, `summary: {{ input.summary }}` needs quotes around the placeholder. A list default works as a whole YAML value but cannot be inserted into body text. Fix the reported field or body location, then rerun the check.
+
+An expression such as `count: "{{ input.n }} units"` always produces a string, so it fails an integer schema even when the input value is unknown. Forma compares a list or object against a `const` constraint when every substitution is known. Nested diagnostics use zero-based list positions, so `items[1].inner` identifies the second item's `inner` field.
+
+Forma follows references between string defaults and reports cycles, even if an explicit input could break the cycle. It can read untransformed `const` values directly from configuration. For example, if `runtime.values.count` is the number `42`, a whole YAML value `"{{ runtime.values.count }}"` produces a number. An input with `default: "{{ runtime.values.count }}"` produces the string `"42"`. The check validates transform names and rejects non-scalar defaults for `slugify`. It leaves transformed results to preview.
+
+To limit memory use, `check` allows up to 8 MiB of substitutions for each group's derived defaults, each text expansion and each composite `const` comparison. All nested fields and list items in one comparison share that limit. If a substitution would exceed it, Forma leaves that comparison to preview.
+
+For body-only templates, `check` also reports substitutions that would introduce a frontmatter section. For example, a default of `"---"` on the first line and another `---` line can turn a thematic break into metadata. This check follows multiline defaults even when the text between the delimiters depends on an input. If the delimiter itself depends on an unknown value, verify it in preview. Use `***` for a thematic break.
+
+The template check does not invoke runtime providers or supply sample inputs. Use `forma create <content-group-id> --preview --json` with representative inputs to verify optional omissions, transformed values, runtime substitutions and the target path.
+
 ## Migrating Existing Templates
 
 The `create` mapping accepts only `directory`, `filename`, `template` and optional `inputs`. Remove `templateMode` from existing term files. Unknown fields cause a configuration error before preview or creation.
@@ -83,4 +99,4 @@ Check the types of defaults and RPC inputs against the content group's schema. F
 
 ## Agent Skill
 
-Keep templates small and aligned with the configured schema. Quote whole-value placeholders in YAML to preserve input types. Inspect the rendered source and diagnostics with `forma create <content-group-id> --preview --json`. For entry-reference defaults, inspect the named type and read `forma docs get workspace.configuration` before writing the template.
+Keep templates small and aligned with the configured schema. Quote whole-value placeholders in YAML to preserve input types. Check template compatibility with `forma check --json` and inspect the rendered source and diagnostics with `forma create <content-group-id> --preview --json`. For entry-reference defaults, inspect the named type and read `forma docs get workspace.configuration` before writing the template.

@@ -1,7 +1,11 @@
+mod template_check;
+
+pub(crate) use template_check::check_create_templates;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, Utc};
 use chrono_tz::Tz;
 use serde::de::{self, Deserializer};
 use serde::ser::{SerializeMap, Serializer};
@@ -415,7 +419,7 @@ pub enum Transform {
 }
 
 impl Transform {
-    fn parse(value: &str) -> Result<Self, String> {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "slugify" => Ok(Self::Slugify),
             other => Err(other.to_string()),
@@ -761,9 +765,23 @@ pub fn validate_schema_value(
     value: &Value,
     path: impl Into<String>,
 ) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    validate_value_node(config, schema, value, path.into(), "$", &mut diagnostics);
-    diagnostics
+    validate_entry_value(config, schema, value, path.into(), false)
+}
+
+pub(crate) fn validate_entry_value(
+    config: &WorkspaceConfig,
+    schema: &SchemaNode,
+    value: &Value,
+    path: String,
+    check_dates: bool,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = ValueDiagnostics {
+        items: Vec::new(),
+        check_dates,
+        template: None,
+    };
+    validate_value_node(config, schema, value, path, "$", &mut diagnostics);
+    diagnostics.items
 }
 
 pub fn resolve_runtime_values(config: &WorkspaceConfig, workspace_root: &str) -> RuntimeValues {
@@ -1111,13 +1129,68 @@ fn validate_schema_node(
     }
 }
 
+fn child_field(field: &str, name: &str) -> String {
+    if field == "$" {
+        name.to_string()
+    } else {
+        format!("{field}.{name}")
+    }
+}
+
+// Template checks can see private defaults and large derived values. Only
+// format actual values for document validation, where callers consume them.
+struct ValueDiagnostics<'a> {
+    items: Vec<Diagnostic>,
+    check_dates: bool,
+    template: Option<(
+        &'a ResolvedWorkspaceModel,
+        &'a crate::index::DiscoveryRuntime,
+    )>,
+}
+
+impl ValueDiagnostics<'_> {
+    fn push(&mut self, diagnostic: Diagnostic) {
+        self.items.push(diagnostic);
+    }
+
+    fn push_actual(&mut self, mut diagnostic: Diagnostic, actual: impl FnOnce() -> String) {
+        if self.template.is_none() {
+            diagnostic.actual = Some(actual());
+        }
+        self.push(diagnostic);
+    }
+
+    fn type_error(&mut self, path: String, field: &str, expected: &str, actual: &Value) {
+        self.push_actual(
+            Diagnostic::error(
+                "schema.type.invalid",
+                format!("Field `{field}` must be {expected}."),
+            )
+            .with_path(path)
+            .with_location(frontmatter_field_location(field))
+            .with_expected(expected),
+            || format!("{actual:?}"),
+        );
+    }
+}
+
+fn const_error(path: String, field: &str, expected: &Value) -> Diagnostic {
+    Diagnostic::error(
+        "schema.const.invalid",
+        format!("Field `{field}` does not match required const value."),
+    )
+    .with_path(path)
+    .with_location(frontmatter_field_location(field))
+    .with_expected(format!("{expected:?}"))
+}
+
 fn validate_value_node(
     config: &WorkspaceConfig,
     schema: &SchemaNode,
     value: &Value,
     path: String,
     field: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut ValueDiagnostics,
 ) {
     if matches!(value, Value::Null) {
         if schema.is_required() {
@@ -1134,10 +1207,33 @@ fn validate_value_node(
         return;
     }
 
+    if let Some((model, runtime)) = diagnostics.template
+        && matches!(
+            schema,
+            SchemaNode::Named { .. } | SchemaNode::EntryRef { .. }
+        )
+        && let Some(raw) = value.as_str()
+        && let Some(reference) =
+            crate::document::collect_semantic_reference_fields(config, model, schema).first()
+        && !matches!(
+            runtime.resolve_template_reference(raw, reference),
+            Ok(crate::index::ResolveResult::Resolved(_))
+        )
+    {
+        // No actual target or transform error text: these may contain private defaults.
+        diagnostics.push(
+            Diagnostic::warning(
+                "template.entryRefUnresolved",
+                format!("Field '{field}' does not resolve to a unique existing entry."),
+            )
+            .with_path(&path)
+            .with_location(frontmatter_field_location(field)),
+        );
+    }
     match schema {
         SchemaNode::Object { fields, .. } => {
             let Some(mapping) = value.as_mapping() else {
-                diagnostics.push(type_error(path, field, "object", value));
+                diagnostics.type_error(path, field, "object", value);
                 return;
             };
             for (field_name, field_schema) in fields {
@@ -1149,29 +1245,29 @@ fn validate_value_node(
                     field_schema,
                     field_value,
                     path.clone(),
-                    field_name,
+                    &child_field(field, field_name),
                     diagnostics,
                 );
             }
         }
         SchemaNode::String { .. } => {
             if !value.is_string() {
-                diagnostics.push(type_error(path, field, "string", value));
+                diagnostics.type_error(path, field, "string", value);
             }
         }
         SchemaNode::Number { .. } => {
             if !matches!(value, Value::Number(_)) {
-                diagnostics.push(type_error(path, field, "number", value));
+                diagnostics.type_error(path, field, "number", value);
             }
         }
         SchemaNode::Integer { .. } => {
             if !matches!(value, Value::Number(number) if number.as_i64().is_some()) {
-                diagnostics.push(type_error(path, field, "integer", value));
+                diagnostics.type_error(path, field, "integer", value);
             }
         }
         SchemaNode::Boolean { .. } => {
             if !value.is_bool() {
-                diagnostics.push(type_error(path, field, "boolean", value));
+                diagnostics.type_error(path, field, "boolean", value);
             }
         }
         SchemaNode::Date { .. } => validate_date_like(value, path, field, "date", diagnostics),
@@ -1182,16 +1278,8 @@ fn validate_value_node(
             value: expected, ..
         } => {
             if value != expected {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "schema.const.invalid",
-                        format!("Field `{field}` does not match required const value."),
-                    )
-                    .with_path(path)
-                    .with_location(frontmatter_field_location(field))
-                    .with_actual(format!("{value:?}"))
-                    .with_expected(format!("{expected:?}")),
-                );
+                diagnostics
+                    .push_actual(const_error(path, field, expected), || format!("{value:?}"));
             }
         }
         SchemaNode::Enum { enum_type, .. } => {
@@ -1236,11 +1324,18 @@ fn validate_value_node(
         }
         SchemaNode::List { items, .. } => {
             let Some(sequence) = value.as_sequence() else {
-                diagnostics.push(type_error(path, field, "list", value));
+                diagnostics.type_error(path, field, "list", value);
                 return;
             };
-            for item in sequence {
-                validate_value_node(config, items, item, path.clone(), field, diagnostics);
+            for (index, item) in sequence.iter().enumerate() {
+                validate_value_node(
+                    config,
+                    items,
+                    item,
+                    path.clone(),
+                    &format!("{field}[{index}]"),
+                    diagnostics,
+                );
             }
         }
     }
@@ -1251,10 +1346,10 @@ fn validate_date_like(
     path: String,
     field: &str,
     expected: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut ValueDiagnostics,
 ) {
     let Some(value) = value.as_str() else {
-        diagnostics.push(type_error(path, field, expected, value));
+        diagnostics.type_error(path, field, expected, value);
         return;
     };
     let valid = match expected {
@@ -1263,15 +1358,24 @@ fn validate_date_like(
         _ => false,
     };
     if !valid {
-        diagnostics.push(
+        diagnostics.push_actual(
             Diagnostic::error(
                 "schema.format.invalid",
                 format!("Field `{field}` is not a valid {expected}."),
             )
             .with_path(path)
             .with_location(frontmatter_field_location(field))
-            .with_actual(value.to_string())
             .with_expected(expected.to_string()),
+            || value.to_string(),
+        );
+    } else if diagnostics.check_dates && expected == "date" && civil_date(value).is_none() {
+        diagnostics.push(
+            Diagnostic::warning(
+                "schema.dateImpossible",
+                format!("Field '{field}' is not a calendar date in years 0001 through 9999."),
+            )
+            .with_path(path)
+            .with_location(frontmatter_field_location(field)),
         );
     }
 }
@@ -1303,7 +1407,7 @@ fn validate_named_value(
     value: &Value,
     path: String,
     field: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut ValueDiagnostics,
 ) {
     match config.types.get(name) {
         Some(SemanticType::Enum { values }) => {
@@ -1329,23 +1433,23 @@ fn validate_enum_value(
     value: &Value,
     path: String,
     field: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut ValueDiagnostics,
 ) {
     let Some(actual) = value.as_str() else {
-        diagnostics.push(type_error(path, field, "enum string", value));
+        diagnostics.type_error(path, field, "enum string", value);
         return;
     };
 
     if !values.iter().any(|value| value == actual) {
-        diagnostics.push(
+        diagnostics.push_actual(
             Diagnostic::error(
                 "schema.enum.valueInvalid",
                 format!("Field `{field}` has an invalid enum value."),
             )
             .with_path(path)
             .with_location(frontmatter_field_location(field))
-            .with_actual(actual.to_string())
             .with_expected(values.join(", ")),
+            || actual.to_string(),
         );
     }
 }
@@ -1354,10 +1458,10 @@ fn validate_reference_value(
     value: &Value,
     path: String,
     field: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut ValueDiagnostics,
 ) {
     if !value.is_string() {
-        diagnostics.push(type_error(path, field, "reference string", value));
+        diagnostics.type_error(path, field, "reference string", value);
     }
 }
 
@@ -1376,17 +1480,6 @@ fn is_primitive_schema_type(name: &str) -> bool {
             | "entryRef"
             | "list"
     )
-}
-
-fn type_error(path: String, field: &str, expected: &str, actual: &Value) -> Diagnostic {
-    Diagnostic::error(
-        "schema.type.invalid",
-        format!("Field `{field}` must be {expected}."),
-    )
-    .with_path(path)
-    .with_location(frontmatter_field_location(field))
-    .with_actual(format!("{actual:?}"))
-    .with_expected(expected.to_string())
 }
 
 fn frontmatter_field_location(field: &str) -> DiagnosticLocation {
@@ -1426,15 +1519,18 @@ fn runtime_provider_required(provider: &RuntimeValueProvider) -> bool {
     }
 }
 
-fn apply_runtime_transform(provider: &RuntimeValueProvider, value: Value) -> Result<Value, String> {
-    let transform = match provider {
+pub(crate) fn runtime_provider_transform(provider: &RuntimeValueProvider) -> Option<&str> {
+    match provider {
         RuntimeValueProvider::Const { transform, .. }
         | RuntimeValueProvider::GitConfig { transform, .. } => transform.as_deref(),
         RuntimeValueProvider::CurrentDate
         | RuntimeValueProvider::CurrentDateTime
         | RuntimeValueProvider::WorkspaceRoot => None,
-    };
-    let Some(transform) = transform else {
+    }
+}
+
+fn apply_runtime_transform(provider: &RuntimeValueProvider, value: Value) -> Result<Value, String> {
+    let Some(transform) = runtime_provider_transform(provider) else {
         return Ok(value);
     };
     let value =
@@ -1468,7 +1564,7 @@ fn current_datetime(timezone: &str) -> Result<String, String> {
         .to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
-fn parse_timezone(timezone: &str) -> Result<Tz, String> {
+pub(crate) fn parse_timezone(timezone: &str) -> Result<Tz, String> {
     timezone
         .parse::<Tz>()
         .map_err(|_| format!("invalid IANA timezone `{timezone}`"))
@@ -1493,6 +1589,14 @@ fn number_to_string(value: &Number) -> String {
     } else {
         format!("{value:?}")
     }
+}
+
+pub(crate) fn civil_date(value: &str) -> Option<NaiveDate> {
+    if value.len() != 10 || value.as_bytes()[4] != b'-' || value.as_bytes()[7] != b'-' {
+        return None;
+    }
+    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+    ((1..=9999).contains(&date.year()) && date.to_string() == value).then_some(date)
 }
 
 fn is_iso_date(value: &str) -> bool {
@@ -1852,6 +1956,11 @@ scheduledAt: "2026-05-19T10:30:00"
         let diagnostics = validate_schema_value(&config, &schema, &invalid, "tasks/invalid.md");
 
         assert_eq!(diagnostics.len(), 6);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.actual.is_some())
+        );
         assert_eq!(
             diagnostics
                 .iter()

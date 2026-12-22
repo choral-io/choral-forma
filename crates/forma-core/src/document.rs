@@ -909,7 +909,7 @@ pub(crate) fn source_span(source: &str, start: usize, end: usize) -> Option<Sour
     })
 }
 
-fn line_column(source: &str, offset: usize) -> (usize, usize) {
+pub(crate) fn line_column(source: &str, offset: usize) -> (usize, usize) {
     let before = &source[..offset];
     let start_line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
     let line_start = before.rfind('\n').map_or(0, |index| index + 1);

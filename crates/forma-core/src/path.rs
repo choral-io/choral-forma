@@ -237,6 +237,88 @@ fn contains_glob_meta(segment: &str) -> bool {
         .any(|character| matches!(character, '*' | '?' | '[' | ']' | '{' | '}'))
 }
 
+/// Necessary conditions for a path to match. Used only to prove that a
+/// configured selection is impossible, never to classify or discover files.
+pub(crate) struct PathBounds<'a> {
+    directory: &'a str,
+    suffix: &'a str,
+    depth: Option<usize>,
+}
+
+impl<'a> PathBounds<'a> {
+    pub(crate) fn glob(pattern: &'a str) -> Self {
+        // Alternatives and character classes can span path components.
+        // Only the literal directories before them are certain.
+        let literal = pattern
+            .split(['*', '?', '[', ']', '{', '}'])
+            .next()
+            .unwrap_or_default();
+        let simple = !pattern.contains(['?', '[', ']', '{', '}']);
+        let suffix = if simple {
+            pattern.rsplit(['/', '*']).next().unwrap_or_default()
+        } else {
+            ""
+        };
+        Self::new(pattern, literal, suffix, simple && !pattern.contains("**"))
+    }
+
+    pub(crate) fn template(path: &'a str, marker: &str, single_segments: bool) -> Self {
+        let prefix = path.split(marker).next().unwrap_or_default();
+        let tail = path.rsplit(marker).next().unwrap_or_default();
+        let suffix = tail.rsplit('/').next().unwrap_or_default();
+        // A free trailing component can disappear during path normalization.
+        let literal = if !single_segments && tail.is_empty() {
+            prefix.trim_end_matches('/')
+        } else {
+            prefix
+        };
+        Self::new(path, literal, suffix, single_segments)
+    }
+
+    fn new(path: &str, literal: &'a str, suffix: &'a str, fixed_depth: bool) -> Self {
+        Self {
+            directory: literal.rfind('/').map_or("", |end| &literal[..=end]),
+            suffix,
+            depth: fixed_depth.then(|| path.matches('/').count()),
+        }
+    }
+
+    pub(crate) fn may_overlap(&self, other: &Self) -> bool {
+        let fits = |a: &Self, b: &Self| {
+            a.depth
+                .is_none_or(|depth| depth >= b.directory.matches('/').count())
+        };
+        (self.directory.starts_with(other.directory) || other.directory.starts_with(self.directory))
+            && (self.suffix.ends_with(other.suffix) || other.suffix.ends_with(self.suffix))
+            && self.depth.zip(other.depth).is_none_or(|(a, b)| a == b)
+            && fits(self, other)
+            && fits(other, self)
+    }
+
+    /// Only prove containment for a literal directory and a simple wildcard.
+    pub(crate) fn covered_by(&self, pattern: &str) -> bool {
+        let outer = PathBounds::glob(pattern);
+        if !self.directory.starts_with(outer.directory) {
+            return false;
+        }
+        let glob = &pattern[outer.directory.len()..];
+        if glob == "**" {
+            return true;
+        }
+        let suffix = if let Some(suffix) = glob.strip_prefix("**/*") {
+            suffix
+        } else if self.depth.is_some()
+            && self.depth == outer.depth
+            && let Some(suffix) = glob.strip_prefix('*')
+        {
+            suffix
+        } else {
+            return false;
+        };
+        !contains_glob_meta(suffix) && self.suffix.ends_with(suffix)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -244,6 +326,57 @@ mod tests {
     use super::{
         PathError, WorkspaceGlob, WorkspacePath, normalize_cli_path, slugify_path_segment,
     };
+
+    #[test]
+    fn static_glob_proofs_agree_with_workspace_matchers() {
+        let patterns = [
+            "**",
+            "*.md",
+            "**/*.md",
+            "local/**",
+            "local/*",
+            "local/**/*.md",
+            "local/*.md",
+            "local/*.conf.md",
+            "local/*/*.md",
+            "local/note.md",
+            "local/other/*.mdx",
+            "local/**/*.{md,mdx}",
+            "{local,other}/**",
+            "local/[an]*.md",
+            "local/?ote.md",
+            "**/note.md",
+            "**/*md",
+        ]
+        .map(|pattern| {
+            (
+                pattern,
+                WorkspaceGlob::parse_config(pattern).unwrap().matcher(),
+            )
+        });
+        for (a, first) in &patterns {
+            let bounds = super::PathBounds::glob(a);
+            for (b, second) in &patterns {
+                let overlap = bounds.may_overlap(&super::PathBounds::glob(b));
+                let covered = bounds.covered_by(b);
+                for path in [
+                    "note.md",
+                    "local/note.md",
+                    "local/a.conf.md",
+                    "local/other/note.md",
+                    "local/other/note.mdx",
+                    "other/note.md",
+                    "local/other/a/b.md",
+                ] {
+                    if first.is_match(path) {
+                        let matches = second.is_match(path);
+                        assert!(!matches || overlap, "{a} and {b} both match {path}");
+                        assert!(!covered || matches, "{b} does not cover {a} at {path}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn config_paths_are_posix_relative() {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::schema::SchemaNode;
+pub(super) use crate::schema::civil_date as civil;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use chrono_tz::Tz;
 
@@ -45,6 +46,14 @@ pub(super) fn field_node<'a>(
     Ok(Some(node))
 }
 
+pub(super) fn temporal_type(node: &SchemaNode) -> Option<TemporalType> {
+    match node {
+        SchemaNode::Date { .. } => Some(TemporalType::Date),
+        SchemaNode::DateTime { .. } => Some(TemporalType::Datetime),
+        _ => None,
+    }
+}
+
 pub(super) fn field_type(
     item: &RenderCandidate,
     binding: &Binding,
@@ -62,15 +71,9 @@ pub(super) fn field_type(
             let Some(node) = field_node(schema, &binding.field[7..])? else {
                 continue;
             };
-            let kind = match node {
-                SchemaNode::Date { .. } => TemporalType::Date,
-                SchemaNode::DateTime { .. } => TemporalType::Datetime,
-                _ => {
-                    return Err(
-                        "Temporal binding must resolve to a scalar date or datetime schema field.",
-                    );
-                }
-            };
+            let kind = temporal_type(node).ok_or(
+                "Temporal binding must resolve to a scalar date or datetime schema field.",
+            )?;
             if found.is_some_and(|previous| previous != kind) {
                 return Err("Temporal field types conflict across applicable schemas.");
             }
@@ -100,13 +103,6 @@ fn failure(code: FailureKind, field: &str, message: &'static str) -> Failure {
     (code, field.into(), message)
 }
 
-pub(super) fn civil(value: &str) -> Option<NaiveDate> {
-    if value.len() != 10 || value.as_bytes()[4] != b'-' || value.as_bytes()[7] != b'-' {
-        return None;
-    }
-    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    ((1..=9999).contains(&date.year()) && date.to_string() == value).then_some(date)
-}
 fn next(date: NaiveDate) -> Option<NaiveDate> {
     date.succ_opt().filter(|date| date.year() <= 9999)
 }

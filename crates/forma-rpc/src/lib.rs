@@ -1934,6 +1934,59 @@ mod tests {
     }
 
     #[test]
+    fn rpc_create_and_preview_share_markdown_rendering_and_template_errors() {
+        let root = fixture_root("rpc-markdown-template");
+        copy_starter_workspace(&root);
+        let path = ".forma/spaces/templates/note.md";
+        let title = "Review \"draft\"\n---\n{{ input.slug }}";
+        let call = |method: &str, slug: &str| {
+            let request = json!({
+                "jsonrpc":"2.0","id":1,"method":method,
+                "params":{"space":"notes","inputs":{"title":title,"slug":slug}}
+            });
+            handle_json_rpc(&root, request.to_string().as_bytes())["result"].clone()
+        };
+        fs::write(
+            root.join(path),
+            "---\ntitle: '{{ input.title }}'\n---\n# {{ input.title }}\n",
+        )
+        .unwrap();
+        let preview = call("create.preview", "review");
+        assert_eq!(preview["content"]["frontmatter"]["title"], title);
+        assert!(!root.join("notes/review.md").exists());
+        assert_eq!(call("create", "review")["status"], "passed");
+        assert_eq!(
+            preview["content"]["source"],
+            fs::read_to_string(root.join("notes/review.md")).unwrap()
+        );
+
+        fs::write(root.join(path), "---\ntitle: [\n---\nBody").unwrap();
+        let check = handle_json_rpc(
+            &root,
+            br#"{"jsonrpc":"2.0","id":"check","method":"check","params":{}}"#,
+        );
+        assert_eq!(check["result"]["status"], "failed", "{check:?}");
+        assert!(
+            check["result"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "template.structuredInvalid" && d["path"] == path)
+        );
+        for method in ["create.preview", "create"] {
+            let result = call(method, "invalid");
+            assert_eq!(result["status"], "failed");
+            assert_eq!(
+                result["diagnostics"][0]["code"],
+                "template.structuredInvalid"
+            );
+            assert_eq!(result["diagnostics"][0]["path"], path);
+        }
+        assert!(!root.join("notes/invalid.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn json_rpc_rejects_legacy_file_methods() {
         let root = fixture_root("legacy-file-methods");
         fs::create_dir_all(&root).unwrap();
