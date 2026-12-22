@@ -1,6 +1,6 @@
 use forma_core::{
     Diagnostic, DiagnosticLocation, DiagnosticSeverity, OperationStatus, check_workspace,
-    discover_workspace, load_workspace,
+    create_entry, create_preview, discover_workspace, load_workspace,
 };
 use std::{
     fs,
@@ -226,6 +226,46 @@ fn initial_provider_fragments_validate_transforms_in_either_order() {
         assert_eq!(diagnostics.len(), 1, "{first} {diagnostics:?}");
         assert_eq!(diagnostics[0].code, "transform.failed");
         assert_eq!(diagnostics[0].path.as_deref(), Some(blamed));
+    }
+}
+
+#[test]
+fn creation_preserves_frontmatter_line_endings_and_literal_body_input() {
+    for newline in ["\r\n", "\n"] {
+        let ws = Workspace::new();
+        ws.group(
+            "schema: {type: object, fields: {count: {type: integer}, title: {type: string}}}",
+            "create:
+  directory: local
+  filename: sample.md
+  template: blueprints/sample.md
+  inputs:
+    count: {default: 42}
+    title: {required: true}",
+        );
+        let template = "---\ntitle: '{{ input.title }}'\ncount: '{{ input.count }}'\n---\n# {{ input.title }}\nEnd";
+        ws.write("blueprints/sample.md", &template.replace('\n', newline));
+        ws.clean();
+
+        let title = "First\n---\n第二行";
+        let inputs = std::collections::BTreeMap::from([("title".to_owned(), title.into())]);
+        let preview = create_preview(&ws.0, "notes", inputs.clone()).unwrap();
+        assert_eq!(preview.status, OperationStatus::Passed);
+        let content = preview.content;
+        let fields = content.frontmatter.unwrap();
+        assert_eq!(fields["title"], title);
+        assert_eq!(fields["count"], 42);
+        assert_eq!(content.body, format!("# {title}{newline}End"));
+        let header = content.source.strip_suffix(&content.body).unwrap();
+        assert!(header.starts_with(&format!("---{newline}")));
+        assert!(header.ends_with(&format!("{newline}---{newline}")));
+        assert!(!header.replace(newline, "").contains(['\r', '\n']));
+
+        let created = create_entry(&ws.0, "notes", inputs).unwrap();
+        assert_eq!(
+            fs::read(ws.0.join(created.created.path)).unwrap(),
+            content.source.as_bytes()
+        );
     }
 }
 

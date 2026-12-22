@@ -674,7 +674,14 @@ pub(crate) fn render_markdown_template(
     match header {
         Ok(yaml) => {
             let mut body = render_placeholder_template(split.body, context);
-            body.value = body.value.map(|text| format!("---\n{yaml}---\n{text}"));
+            body.value = body.value.map(|text| {
+                // Match the opening delimiter without rewriting literal body substitutions.
+                if template.starts_with("---\r\n") {
+                    format!("---\r\n{}---\r\n{text}", yaml.replace('\n', "\r\n"))
+                } else {
+                    format!("---\n{yaml}---\n{text}")
+                }
+            });
             body
         }
         Err(message) => RenderedTemplate {
