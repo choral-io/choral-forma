@@ -70,8 +70,6 @@ pub struct ContentGroupSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSummary {
-    #[serde(default)]
-    pub template_mode: crate::config::TemplateMode,
     pub directory: String,
     pub filename: String,
     pub template: String,
@@ -389,7 +387,6 @@ fn content_group_source_path<'a>(
 
 fn summarize_create(create: &CreateDefinition, template: &str) -> CreateSummary {
     CreateSummary {
-        template_mode: create.template_mode,
         directory: create.directory.clone(),
         filename: create.filename.clone(),
         template: template.to_string(),
@@ -666,7 +663,18 @@ mod tests {
         assert_eq!(result.content_groups[0].schema_fields[0].path, "title");
         assert_eq!(result.runtime_values[0].id, "clock");
         assert_eq!(result.runtime_values[0].provider, "currentDateTime");
-        assert!(result.content_groups[0].create.as_ref().unwrap().inputs[0].has_default);
+        let create = result.content_groups[0].create.as_ref().unwrap();
+        assert!(create.inputs[0].has_default);
+        let fields = serde_json::to_value(create).unwrap();
+        assert_eq!(
+            fields
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["directory", "filename", "inputs", "template"])
+        );
         assert_eq!(
             result
                 .taxonomies
@@ -800,14 +808,5 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
-    }
-}
-
-#[cfg(test)]
-mod create_summary_compatibility {
-    #[test]
-    fn old_summary_defaults_to_text_templates() {
-        let value: super::CreateSummary = serde_json::from_str(r#"{"directory":"notes","filename":"one.md","template":"templates/one.md","inputs":[]}"#).unwrap();
-        assert_eq!(value.template_mode, crate::config::TemplateMode::Text);
     }
 }

@@ -51,7 +51,6 @@ create:
     directory: "customers"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/customer-index.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

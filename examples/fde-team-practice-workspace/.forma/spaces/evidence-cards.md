@@ -61,7 +61,6 @@ create:
     directory: "evidence-cards"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/evidence-card.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

@@ -236,7 +236,7 @@ struct CreateEntryPlan {
     template: String,
     conflict: bool,
     inputs: BTreeMap<String, CreateInputResult>,
-    source: String,
+    content: CreatePreviewContent,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -851,6 +851,16 @@ pub fn docs_get(id: &str) -> Result<DocsGetResult, OperationError> {
     })
 }
 
+fn block_on_create_errors(diagnostics: &[Diagnostic]) -> Result<(), OperationError> {
+    if let Some(error) = diagnostics
+        .iter()
+        .find(|diagnostic| matches!(diagnostic.severity, DiagnosticSeverity::Error))
+    {
+        return Err(OperationError::Blocked(Box::new(error.clone())));
+    }
+    Ok(())
+}
+
 pub fn create_entry(
     root: impl AsRef<Path>,
     space_id: &str,
@@ -861,8 +871,9 @@ pub fn create_entry(
     if plan.conflict {
         return Err(OperationError::PathConflict(plan.public_path));
     }
+    block_on_create_errors(&plan.diagnostics)?;
     let boundary = WorkspaceBoundary::new(&workspace.root)?;
-    if let Err(error) = boundary.write_new_file(&plan.path, &plan.source) {
+    if let Err(error) = boundary.write_new_file(&plan.path, &plan.content.source) {
         if matches!(error, WorkspaceBoundaryError::AlreadyExists { .. }) {
             return Err(OperationError::PathConflict(plan.public_path));
         }
@@ -892,26 +903,7 @@ pub fn create_preview(
 ) -> Result<CreatePreviewResult, OperationError> {
     let workspace = load_workspace(root.as_ref())?;
     let plan = plan_create_entry(&workspace, space_id, provided)?;
-    let document = FormaMarkdownDocument::parse(&plan.source);
     let mut diagnostics = plan.diagnostics;
-    diagnostics.extend(
-        document
-            .diagnostics
-            .iter()
-            .cloned()
-            .map(|diagnostic| diagnostic.with_path(plan.public_path.clone())),
-    );
-
-    if let Some(space) = workspace.model.content_group(space_id)
-        && let Ok(schema) = parse_space_schema(space)
-    {
-        diagnostics.extend(validate_schema_value(
-            &workspace.config,
-            &schema,
-            document.frontmatter.value.as_ref().unwrap_or(&Value::Null),
-            &plan.public_path,
-        ));
-    }
     if plan.conflict {
         diagnostics.push(
             Diagnostic::warning(
@@ -936,11 +928,7 @@ pub fn create_preview(
             writable: !plan.conflict,
         },
         inputs: plan.inputs,
-        content: CreatePreviewContent {
-            source: plan.source,
-            frontmatter: document.frontmatter.value,
-            body: document.body,
-        },
+        content: plan.content,
         summary,
         diagnostics,
     })
@@ -974,12 +962,7 @@ fn plan_create_entry(
     // Configuration and runtime failures are not input failures. Report the diagnostic
     // that actually blocks the operation so the caller is not told their inputs are wrong
     // when the workspace configuration is. Input errors keep reporting as input errors.
-    if let Some(blocking) = diagnostics
-        .iter()
-        .find(|diagnostic| matches!(diagnostic.severity, DiagnosticSeverity::Error))
-    {
-        return Err(OperationError::Blocked(Box::new(blocking.clone())));
-    }
+    block_on_create_errors(&diagnostics)?;
     diagnostics.extend(resolved.diagnostics);
     if DiagnosticSummary::from_diagnostics(&diagnostics).errors > 0 {
         return Err(OperationError::InvalidInput("create inputs".to_string()));
@@ -1008,24 +991,39 @@ fn plan_create_entry(
             path: template_path.as_str().to_string(),
             source,
         })?;
-    let rendered = match create.template_mode {
-        crate::config::TemplateMode::Text => {
-            render_placeholder_template(&template_source, &context)
-        }
-        crate::config::TemplateMode::StructuredMarkdown => {
-            crate::schema::render_structured_markdown_template(
-                &template_source,
-                &context,
-                &create.inputs,
-            )
-        }
+    let rendered =
+        crate::schema::render_markdown_template(&template_source, &context, &create.inputs);
+    let Some(source) = rendered.value else {
+        let diagnostic = rendered.diagnostics.into_iter().next().unwrap_or_else(|| {
+            Diagnostic::error("template.invalid", "Could not render Markdown template.")
+        });
+        return Err(OperationError::Blocked(Box::new(
+            diagnostic.with_path(template_path.as_str()),
+        )));
     };
     diagnostics.extend(rendered.diagnostics);
-    let Some(source) = rendered.value else {
-        return Err(OperationError::InvalidInput("template".to_string()));
-    };
 
     let conflict = boundary.check_new_file(&path)?;
+    let document = FormaMarkdownDocument::parse(&source);
+    diagnostics.extend(
+        document
+            .diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.with_path(&public_path)),
+    );
+    let schema = parse_space_schema(space).map_err(|error| {
+        OperationError::Blocked(Box::new(
+            Diagnostic::error("schema.invalid", "Space schema is invalid.")
+                .with_path(FORMA_CONFIG_PATH)
+                .with_actual(error),
+        ))
+    })?;
+    diagnostics.extend(validate_schema_value(
+        &workspace.config,
+        &schema,
+        document.frontmatter.value.as_ref().unwrap_or(&Value::Null),
+        &public_path,
+    ));
     let inputs = resolved
         .values
         .into_iter()
@@ -1062,7 +1060,11 @@ fn plan_create_entry(
         template: space.template.clone(),
         conflict,
         inputs,
-        source,
+        content: CreatePreviewContent {
+            source,
+            frontmatter: document.frontmatter.value,
+            body: document.body,
+        },
         diagnostics,
     })
 }
@@ -6397,6 +6399,160 @@ imports:
     }
 
     #[test]
+    fn markdown_templates_render_typed_metadata_or_body_only_without_a_mode() {
+        let root = fixture_root("markdown-template");
+        copy_starter_workspace(&root);
+        let template = root.join(".forma/spaces/templates/note.md");
+        let title = "Review \"draft\"\n---\n{{ input.slug }}";
+        let inputs = BTreeMap::from([
+            ("title".into(), Value::String(title.into())),
+            ("slug".into(), Value::String("review".into())),
+        ]);
+        let preview = create_preview(&root, "notes", inputs.clone()).unwrap();
+        assert_eq!(preview.status, OperationStatus::Passed);
+        assert_eq!(preview.content.frontmatter.unwrap()["title"], title);
+        assert!(preview.content.body.contains(title));
+
+        fs::write(&template, "# {{ input.title }}\r\n\r\n---\r\nBody\r\n").unwrap();
+        let preview = create_preview(&root, "notes", inputs.clone()).unwrap();
+        assert_eq!(preview.status, OperationStatus::Passed);
+        assert!(preview.content.frontmatter.is_none());
+        assert_eq!(
+            preview.content.source,
+            format!("# {title}\r\n\r\n---\r\nBody\r\n")
+        );
+        assert!(!root.join("notes/review.md").exists());
+        let created = create_entry(&root, "notes", inputs).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(created.created.path)).unwrap(),
+            preview.content.source
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unknown_create_fields_block_preview_and_creation_at_the_config_source() {
+        let root = fixture_root("unknown-create-field");
+        copy_starter_workspace(&root);
+        let path = ".forma/spaces/notes.md";
+        let config = fs::read_to_string(root.join(path)).unwrap();
+        for field in [
+            "templateMode: structuredMarkdown",
+            "templateMode: text",
+            "templateMode: unknown",
+            "templateMode: null",
+            "templatMode: text",
+        ] {
+            fs::write(
+                root.join(path),
+                config.replace("create:\n", &format!("create:\n  {field}\n")),
+            )
+            .unwrap();
+            let check = crate::check_workspace(&root);
+            assert!(
+                check
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "config.parseFailed" && d.path.as_deref() == Some(path)),
+                "{check:?}"
+            );
+            let inputs = BTreeMap::from([
+                ("title".into(), Value::from("Review")),
+                ("slug".into(), Value::from("review")),
+            ]);
+            for error in [
+                create_preview(&root, "notes", inputs.clone()).unwrap_err(),
+                create_entry(&root, "notes", inputs).unwrap_err(),
+            ] {
+                let diagnostic = super::operation_error_diagnostic(error);
+                assert_eq!(diagnostic.code, "config.parseFailed");
+                assert_eq!(diagnostic.path.as_deref(), Some(path));
+                assert!(
+                    diagnostic
+                        .actual
+                        .as_deref()
+                        .unwrap()
+                        .contains(field.split_once(':').unwrap().0)
+                );
+            }
+            assert!(!root.join("notes/review.md").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn markdown_templates_preserve_leading_thematic_breaks() {
+        let root = fixture_root("markdown-rule");
+        copy_starter_workspace(&root);
+        let template = root.join(".forma/spaces/templates/note.md");
+        for (i, source) in [
+            "---\r\nBody\r\n",
+            "---\n\n# {{ input.title }}\n",
+            "---\n{{ input.title }}\n",
+            "---\nhttps://example.test/\n",
+            "---\n- Note: {{ input.title }}\n",
+            "---\n* Note: {{ input.title }}\n",
+            "---\n+ Note: {{ input.title }}\n",
+            "---\n1. Note: {{ input.title }}\n",
+            "---\n2) Note: {{ input.title }}\n",
+            "---\n# Heading\n\n> Note: {{ input.title }}\n",
+            "---\r\n[ref]: https://example.test/\r\n",
+            "---\n[ref]:\n  https://example.test/\n",
+            "---\n`title: ok`\n",
+            "---\nSee [Read: here](https://example.test/)\n",
+            "---\n![Memo: info](pic.png)\n",
+            "---\n_Note: details_\n",
+            "---\n<span>Note: text</span>\n",
+            "---\n    config: value\n",
+            "---\n<div>Note: sample</div>\n",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(&template, source).unwrap();
+            let inputs = BTreeMap::from([
+                ("title".into(), Value::from("Body")),
+                ("slug".into(), Value::from(format!("rule-{i}"))),
+            ]);
+            let preview = create_preview(&root, "notes", inputs.clone()).unwrap();
+            assert_eq!(preview.status, OperationStatus::Passed);
+            assert!(preview.content.frontmatter.is_none());
+            assert_eq!(
+                preview.content.body,
+                source.replace("{{ input.title }}", "Body")
+            );
+            let created = create_entry(&root, "notes", inputs).unwrap();
+            assert_eq!(
+                fs::read_to_string(root.join(created.created.path)).unwrap(),
+                preview.content.body
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn body_input_cannot_turn_a_thematic_break_into_frontmatter() {
+        let root = fixture_root("template-body-delimiter");
+        copy_starter_workspace(&root);
+        let path = ".forma/spaces/templates/note.md";
+        fs::write(root.join(path), "---\n{{ input.title }}\n").unwrap();
+        let inputs = BTreeMap::from([
+            ("title".into(), Value::from("title: other\n---\n# Body")),
+            ("slug".into(), Value::from("rule")),
+        ]);
+        for error in [
+            create_preview(&root, "notes", inputs.clone()).unwrap_err(),
+            create_entry(&root, "notes", inputs).unwrap_err(),
+        ] {
+            let diagnostic = super::operation_error_diagnostic(error);
+            assert_eq!(diagnostic.code, "template.structuredInvalid");
+            assert_eq!(diagnostic.path.as_deref(), Some(path));
+        }
+        assert!(!root.join("notes/rule.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn create_preview_reports_the_configuration_diagnostic_that_blocks_it() {
         let root = fixture_root("create-blocked-by-config");
         copy_starter_workspace(&root);
@@ -6490,7 +6646,7 @@ imports:
     }
 
     #[test]
-    fn create_preview_reports_schema_diagnostics_without_changing_create_writes() {
+    fn create_rejects_the_same_schema_error_reported_by_preview() {
         let root = fixture_root("create-preview-schema");
         fs::create_dir_all(&root).unwrap();
         copy_starter_workspace(&root);
@@ -6499,13 +6655,12 @@ imports:
             "---\ntitle: \"{{ input.title }}\"\ncreatedAt:\n  - invalid\n---\n\n# {{ input.title }}\n",
         )
         .unwrap();
-        let inputs = [(
+        let inputs = BTreeMap::from([(
             "title".to_string(),
             Value::String("Schema Preview".to_string()),
-        )]
-        .into();
+        )]);
 
-        let preview = create_preview(&root, "notes", inputs).unwrap();
+        let preview = create_preview(&root, "notes", inputs.clone()).unwrap();
         assert_eq!(preview.status, OperationStatus::Failed);
         assert!(preview.target.writable);
         assert!(
@@ -6516,17 +6671,12 @@ imports:
         );
         assert!(!root.join("notes/schema-preview.md").exists());
 
-        create_entry(
-            &root,
-            "notes",
-            [(
-                "title".to_string(),
-                Value::String("Schema Preview".to_string()),
-            )]
-            .into(),
-        )
-        .unwrap();
-        assert!(root.join("notes/schema-preview.md").is_file());
+        let error = create_entry(&root, "notes", inputs).unwrap_err();
+        assert_eq!(
+            super::operation_error_diagnostic(error),
+            preview.diagnostics[0]
+        );
+        assert!(!root.join("notes/schema-preview.md").exists());
 
         fs::remove_dir_all(root).unwrap();
     }

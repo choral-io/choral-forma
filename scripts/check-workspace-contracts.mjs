@@ -116,7 +116,11 @@ export function checkPreviews(workspace, summary, read) {
     if (expected) assert.equal(groups.length, expected.create, `${name} create groups`);
     let count = 0;
     for (const { id, create } of groups) {
-        assert.equal(create.templateMode, "structuredMarkdown", id);
+        assert.equal(
+            Object.hasOwn(create, "templateMode"),
+            false,
+            `${name}/${id} requires the current Markdown template renderer. Run cargo build --locked --bin forma and pass --forma-bin target/debug/forma.`,
+        );
         const titleField = create.inputs.some((input) => input.name === "name") ? "name" : "title";
         const required = create.inputs.filter((input) => input.required && input.name !== titleField);
         const values = {};

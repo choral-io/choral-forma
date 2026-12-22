@@ -99,6 +99,6 @@ fn modeling_reference_example_compiles_through_the_public_contract() {
     assert!(
         files
             .iter()
-            .any(|file| file.content.contains("templateMode: structuredMarkdown"))
+            .all(|file| !file.content.contains("templateMode"))
     );
 }

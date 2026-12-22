@@ -45,7 +45,6 @@ create:
   directory: "releases"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/release.md"
-  templateMode: structuredMarkdown
   inputs:
     title:
       required: true

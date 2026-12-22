@@ -47,7 +47,6 @@ create:
     directory: "runbooks"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/runbook.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

@@ -47,7 +47,6 @@ create:
     directory: "guidelines"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/practice-guideline.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

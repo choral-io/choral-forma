@@ -42,7 +42,6 @@ create:
     directory: "overview"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/overview.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

@@ -68,7 +68,6 @@ create:
     directory: "verifications"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/verification.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

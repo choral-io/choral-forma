@@ -42,7 +42,6 @@ create:
     directory: "tasks"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/task.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

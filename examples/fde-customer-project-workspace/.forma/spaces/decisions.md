@@ -47,7 +47,6 @@ create:
     directory: "decisions"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/decision.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

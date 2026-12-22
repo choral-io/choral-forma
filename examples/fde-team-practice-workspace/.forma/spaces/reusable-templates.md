@@ -53,7 +53,6 @@ create:
     directory: "reusable-templates"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/reusable-template.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

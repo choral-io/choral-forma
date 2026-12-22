@@ -65,7 +65,6 @@ create:
     directory: "revalidations"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/revalidation.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

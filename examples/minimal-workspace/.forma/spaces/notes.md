@@ -23,7 +23,6 @@ create:
   directory: "notes"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/note.md"
-  templateMode: structuredMarkdown
   inputs:
     title:
       required: true

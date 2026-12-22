@@ -96,6 +96,15 @@ fn observation_preview_creates_and_retrieves_a_real_entry() {
     let choice = observation();
     let files = compile_slice(&choice).unwrap();
     assert_eq!(files, compile_slice(&choice).unwrap());
+    for file in &files {
+        if file.path != choice.layout.template_file {
+            assert!(
+                file.content.lines().any(|line| line == "schemaVersion: 1"),
+                "{}",
+                file.content
+            );
+        }
+    }
     assert!(!root.0.join("records").exists());
     root.materialize(&files);
     assert_eq!(fs::read(root.0.join(".forma.md")).unwrap(), before);
@@ -293,6 +302,39 @@ fn structured_templates_preserve_values_and_omit_optional_fields() {
     let entry = inspect_entry_by_path(&root.0, "records/quoted.md").unwrap();
     assert_eq!(entry.entry.metadata["method"], method);
     assert_eq!(entry.entry.metadata["title"], title);
+}
+
+#[test]
+fn rejects_invalid_create_fields_before_planning() {
+    let root = Fixture::new();
+    init_workspace(&root.0, "Existing templates", "en", "UTC").unwrap();
+    // The new plan will supply the workspace's single content-group projection.
+    fs::create_dir_all(root.0.join(".forma")).unwrap();
+    fs::write(
+        root.0.join(".forma/topics.md"),
+        "---\nschemaVersion: 1\nkind: taxonomy\nid: topics\n---\n",
+    )
+    .unwrap();
+    let path = root.0.join(".forma/notes.md");
+    let legacy = "---
+schemaVersion: 1
+kind: term
+taxonomy: topics
+include: ['notes/**/*.md']
+create:
+  directory: notes
+  filename: note.md
+  template: note-template.md
+  templateMode: structuredMarkdown
+---
+";
+    fs::write(&path, legacy).unwrap();
+    fs::write(root.0.join("note-template.md"), "---\ntitle: Note\n---\n").unwrap();
+
+    let error = prepare_plan(&root.0, &observation()).unwrap_err();
+    assert!(error.to_string().contains("templateMode"), "{error}");
+    assert!(!root.0.join(".forma/research.md").exists());
+    assert_eq!(fs::read_to_string(path).unwrap(), legacy);
 }
 
 #[test]

@@ -27,7 +27,6 @@ create:
   directory: "members"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/member.md"
-  templateMode: structuredMarkdown
   inputs:
     name:
       required: true

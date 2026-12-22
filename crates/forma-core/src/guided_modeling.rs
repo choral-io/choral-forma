@@ -119,7 +119,14 @@ fn literal_path(value: &str, field: &str) -> Result<String, CompileError> {
 }
 
 fn document(value: &Value) -> Result<String, CompileError> {
-    Ok(format!("---\n{}---\n", serde_yml::to_string(value)?))
+    // With serde_json's arbitrary_precision feature, a JSON number serialized
+    // directly to YAML becomes a private mapping. Emit the configuration
+    // version as a YAML integer, leaving template placeholders untouched.
+    let mut fields = serde_yml::to_value(value)?;
+    if let Some(version) = value.get("schemaVersion").and_then(Value::as_u64) {
+        fields["schemaVersion"] = version.into();
+    }
+    Ok(format!("---\n{}---\n", serde_yml::to_string(&fields)?))
 }
 
 /// Compile all file contents from explicit choices. The return value is a
@@ -227,7 +234,7 @@ pub fn compile_slice(choice: &SliceChoice) -> Result<Vec<FilePreview>, CompileEr
         "schemaVersion":1,"kind":"term","id":choice.group_id,"taxonomy":choice.taxonomy_id,
         "title":choice.title,"description":choice.outcome,"include":[format!("{directory}/**/*.md")],
         "schema":{"type":"object","fields":schema},
-        "create":{"directory":directory,"filename":"{{ input.slug }}.md","template":paths[2],"templateMode":"structuredMarkdown","inputs":inputs},
+        "create":{"directory":directory,"filename":"{{ input.slug }}.md","template":paths[2],"inputs":inputs},
         "conventions":{"titleField":"fields.title"}
     });
     let view = json!({

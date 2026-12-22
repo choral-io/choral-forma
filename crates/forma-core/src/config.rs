@@ -214,17 +214,7 @@ pub struct CreateDefinition {
     pub directory: String,
     pub filename: String,
     #[serde(default)]
-    pub template_mode: TemplateMode,
-    #[serde(default)]
     pub inputs: BTreeMap<String, CreateInput>,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TemplateMode {
-    #[default]
-    Text,
-    StructuredMarkdown,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +307,7 @@ struct ConfigNode {
     description: Option<String>,
     #[serde(default)]
     include: Vec<String>,
-    #[serde(default)]
+    #[serde(skip)]
     create: Option<TermCreateDefinition>,
     #[serde(default)]
     conventions: SpaceConventions,
@@ -330,13 +320,11 @@ struct ConfigNode {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TermCreateDefinition {
     directory: String,
     filename: String,
     template: String,
-    #[serde(default)]
-    template_mode: TemplateMode,
     #[serde(default)]
     inputs: BTreeMap<String, CreateInput>,
 }
@@ -542,11 +530,18 @@ fn load_config_nodes(
         let Some(frontmatter) = document.frontmatter.value else {
             continue;
         };
-        let node: ConfigNode =
-            serde_yml::from_value(frontmatter.clone()).map_err(|source| ConfigError::Parse {
-                path: public_path.clone(),
-                source,
-            })?;
+        let parse_error = |source| ConfigError::Parse {
+            path: public_path.clone(),
+            source,
+        };
+        let mut node: ConfigNode =
+            serde_yml::from_value(frontmatter.clone()).map_err(parse_error)?;
+        // Imported templates may use a field named `create` for their own data.
+        if node.kind.as_deref() == Some("term")
+            && let Some(create) = frontmatter.get("create")
+        {
+            node.create = serde_yml::from_value(create.clone()).map_err(parse_error)?;
+        }
         parsed_nodes.push((public_path.clone(), frontmatter, node));
     }
 
@@ -650,7 +645,6 @@ fn load_config_nodes(
                 create: node.create.as_ref().map(|create| CreateDefinition {
                     directory: create.directory.clone(),
                     filename: create.filename.clone(),
-                    template_mode: create.template_mode,
                     inputs: create.inputs.clone(),
                 }),
                 conventions: node.conventions.clone(),
@@ -2209,7 +2203,7 @@ mod tests {
         write_config_node(
             &root,
             "blueprints/note.md",
-            "---\nschemaVersion: 1\nkind: note\n---\n\n# {{ input.title }}\n",
+            "---\nschemaVersion: 1\nkind: note\ncreate:\n  author: editor\n---\n\n# {{ input.title }}\n",
         );
 
         let workspace = load_workspace(&root).unwrap();

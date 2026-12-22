@@ -1912,6 +1912,28 @@ mod tests {
     }
 
     #[test]
+    fn rpc_create_rejects_the_same_schema_error_as_preview() {
+        let root = fixture_root("rpc-create-invalid-input-type");
+        copy_starter_workspace(&root);
+        let call = |method: &str| {
+            let request = json!({
+                "jsonrpc":"2.0", "id":1, "method":method,
+                "params":{"space":"notes","inputs":{"title":"Probe","summary":42}}
+            });
+            handle_json_rpc(&root, request.to_string().as_bytes())["result"].clone()
+        };
+        let preview = call("create.preview");
+        assert_eq!(preview["status"], "failed");
+        assert_eq!(preview["content"]["frontmatter"]["summary"], 42);
+        assert_eq!(preview["diagnostics"][0]["code"], "schema.type.invalid");
+        let create = call("create");
+        assert_eq!(create["status"], "failed");
+        assert_eq!(create["diagnostics"], preview["diagnostics"]);
+        assert!(!root.join("notes/probe.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn json_rpc_rejects_legacy_file_methods() {
         let root = fixture_root("legacy-file-methods");
         fs::create_dir_all(&root).unwrap();

@@ -19,6 +19,8 @@ order: 35
 
 `forma create <content-group-id>` resolves configured inputs, defaults, runtime values, output path, and template content before creating one entry.
 
+Forma substitutes text in the Markdown body and preserves typed values in YAML frontmatter. A body-only template also works. Invalid template frontmatter blocks both preview and creation. See [Templates](../workspace/templates.md) for examples and migration guidance.
+
 Use `--preview` to run the same planning path without creating directories or files. `--dry-run` is an alias for `--preview`.
 
 ```sh
@@ -33,7 +35,9 @@ The preview returns:
 - the rendered Markdown source, frontmatter, and body;
 - Markdown and schema diagnostics.
 
-`target.writable` records that the resolved path passed the preview's current workspace-boundary and conflict checks. It is not a guarantee against later permission changes or another writer winning a race. The top-level status reports rendered-content validation. A preview can therefore be writable while still failing schema validation; fix those diagnostics before creating.
+`target.writable` records that the resolved path passed the preview's current workspace-boundary and conflict checks. Permissions or conflicts can still change. A writable target can have a failed preview because the top-level status also covers rendered content.
+
+Creation repeats the same Markdown and schema checks before writing. Errors block creation even if you skipped the preview. Warnings alone allow creation. Use the preview to inspect the rendered content and all validation diagnostics.
 
 ## Agent Skill
 

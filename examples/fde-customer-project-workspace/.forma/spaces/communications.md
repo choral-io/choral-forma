@@ -48,7 +48,6 @@ create:
     directory: "communications"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/communication-index.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

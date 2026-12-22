@@ -48,7 +48,6 @@ create:
     directory: "customers"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/customer-fact.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

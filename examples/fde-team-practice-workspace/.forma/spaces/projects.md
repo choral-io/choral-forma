@@ -62,7 +62,6 @@ create:
     directory: "projects"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/project-observation.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

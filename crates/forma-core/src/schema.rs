@@ -476,9 +476,114 @@ pub fn render_placeholder_template(
     }
 }
 
-/// Opt-in Markdown rendering: YAML values are substituted before serialization.
+// Without a closing delimiter, only a mapping opener in leading plain text is
+// ambiguous. Use the Markdown parser to exclude blocks and inline markup.
+fn starts_template_mapping(source: &str) -> bool {
+    use markdown::{ParseOptions, mdast::Node, to_mdast};
+
+    let Some(start) = crate::frontmatter::frontmatter_opening_end(source) else {
+        return false;
+    };
+    let mut body = &source[start..];
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_start();
+        if !text.is_empty() && !text.starts_with('#') {
+            break;
+        }
+        body = &body[line.len()..];
+    }
+    // A reference definition can continue on the next line. Only inspect the
+    // first line for YAML, keeping the source spelling of escapes and entities.
+    let mut line = body.lines().next().unwrap_or_default();
+    if let Ok(Node::Root(root)) = to_mdast(body, &ParseOptions::gfm()) {
+        let Some(Node::Paragraph(paragraph)) = root.children.first() else {
+            return false;
+        };
+        let Some(Node::Text(plain)) = paragraph.children.first() else {
+            return false;
+        };
+        if let Some(position) = &plain.position {
+            line = &line[..line.len().min(position.end.offset)];
+        }
+    }
+    let text = line.trim();
+    let separated = |rest: &str| rest.is_empty() || rest.starts_with(char::is_whitespace);
+    text.strip_prefix('?').is_some_and(separated)
+        || (text.starts_with('{') && !text.starts_with("{{"))
+        || text
+            .match_indices(':')
+            .any(|(index, _)| index > 0 && separated(&text[index + 1..]))
+}
+
+const TAGGED_TEMPLATE_ERROR: &str = "Template frontmatter cannot contain tagged YAML values.";
+
+fn contains_tag(value: &Value) -> bool {
+    match value {
+        Value::Tagged(_) => true,
+        Value::Sequence(items) => items.iter().any(contains_tag),
+        Value::Mapping(fields) => fields
+            .iter()
+            .any(|(key, value)| contains_tag(key) || contains_tag(value)),
+        _ => false,
+    }
+}
+
+fn parse_template_header(template: &str, raw: Option<&str>) -> Result<Option<Value>, String> {
+    let Some(raw) = raw else {
+        if starts_template_mapping(template) {
+            return Err("Template frontmatter is missing a closing delimiter.".into());
+        }
+        return Ok(None);
+    };
+    let value: Value = serde_yml::from_str(raw).map_err(|error| {
+        let at = error
+            .location()
+            .map(|position| {
+                format!(
+                    " at line {}, column {}",
+                    position.line() + 1,
+                    position.column()
+                )
+            })
+            .unwrap_or_default();
+        format!("Invalid template YAML{at}. Check the syntax and quote YAML placeholders.")
+    })?;
+    if !value.is_mapping() {
+        return Err("Template frontmatter must be a YAML mapping.".into());
+    }
+    Ok(Some(value))
+}
+
+fn template_mapping_key(key: &Value) -> Result<&str, &'static str> {
+    if contains_tag(key) {
+        return Err(TAGGED_TEMPLATE_ERROR);
+    }
+    match key.as_str() {
+        Some(text) if text.contains("{{") => {
+            Err("Template mapping keys cannot contain placeholders.")
+        }
+        Some(text) => Ok(text),
+        None => {
+            Err("Template mapping keys must be literal strings. Quote placeholders in YAML values.")
+        }
+    }
+}
+
+fn whole_placeholder(text: &str) -> Option<&str> {
+    let expression = text.strip_prefix("{{")?.strip_suffix("}}")?;
+    (!expression.contains("{{") && !expression.contains("}}")).then(|| expression.trim())
+}
+
+// Only the authored template can introduce a metadata section.
+fn body_frontmatter_error(body: &str) -> Option<&'static str> {
+    crate::frontmatter::split_frontmatter_slices(body).frontmatter.map(|_| {
+        "Body substitution would introduce frontmatter. Declare the fields in the template or use a different thematic break."
+    })
+}
+
+/// Template frontmatter is rendered as YAML values. The body is always plain text.
 /// Missing optional inputs may omit a mapping value, never a list item or text fragment.
-pub(crate) fn render_structured_markdown_template(
+pub(crate) fn render_markdown_template(
     template: &str,
     context: &PlaceholderContext,
     inputs: &BTreeMap<String, CreateInput>,
@@ -491,11 +596,7 @@ pub(crate) fn render_structured_markdown_template(
     ) -> Result<Option<Value>, String> {
         match value {
             Value::String(text) => {
-                if let Some(expression) = text.strip_prefix("{{").and_then(|s| s.strip_suffix("}}"))
-                    && !expression.contains("{{")
-                    && !expression.contains("}}")
-                {
-                    let expression = expression.trim();
+                if let Some(expression) = whole_placeholder(text) {
                     if let Some(name) = expression.strip_prefix("input.") {
                         if !inputs.contains_key(name) {
                             return Err(format!("Undeclared input `{name}`."));
@@ -525,16 +626,7 @@ pub(crate) fn render_structured_markdown_template(
             Value::Mapping(mapping) => {
                 let mut rendered = serde_yml::Mapping::new();
                 for (key, value) in mapping {
-                    let Some(key_text) = key.as_str() else {
-                        return Err(
-                            "Structured template mapping keys must be literal strings.".into()
-                        );
-                    };
-                    if key_text.contains("{{") {
-                        return Err(
-                            "Structured template mapping keys cannot contain placeholders.".into(),
-                        );
-                    }
+                    template_mapping_key(key)?;
                     if let Some(value) = render_value(value, context, inputs, true)? {
                         rendered.insert(key.clone(), value);
                     }
@@ -549,31 +641,38 @@ pub(crate) fn render_structured_markdown_template(
                 })
                 .collect::<Result<Vec<_>, String>>()
                 .map(|v| Some(Value::Sequence(v))),
-            Value::Tagged(_) => Err("YAML tags are not supported in structured templates.".into()),
             value => Ok(Some(value.clone())),
         }
     }
-    let result = (|| -> Result<String, String> {
-        let split = crate::frontmatter::split_frontmatter_slices(template);
-        let raw = split
-            .frontmatter
-            .ok_or("Structured templates require YAML frontmatter.")?;
-        let value: Value = serde_yml::from_str(raw).map_err(|e| e.to_string())?;
-        if !value.is_mapping() {
-            return Err("Structured template frontmatter must be a mapping.".into());
-        }
+
+    let split = crate::frontmatter::split_frontmatter_slices(template);
+    let render_header = |value: Value| -> Result<String, String> {
         let value = render_value(&value, context, inputs, false)?.ok_or("Missing frontmatter.")?;
-        let yaml = serde_yml::to_string(&value).map_err(|e| e.to_string())?;
-        let body = render_placeholder_template(split.body, context)
-            .value
-            .ok_or("Unresolved body placeholder.")?;
-        Ok(format!("---\n{yaml}---\n{body}"))
-    })();
-    match result {
-        Ok(value) => RenderedTemplate {
-            value: Some(value),
-            diagnostics: vec![],
-        },
+        // Whole-value substitutions can supply tagged nodes even in an untagged template.
+        if contains_tag(&value) {
+            return Err(TAGGED_TEMPLATE_ERROR.into());
+        }
+        serde_yml::to_string(&value).map_err(|e| e.to_string())
+    };
+
+    let header = match parse_template_header(template, split.frontmatter) {
+        Ok(Some(value)) => render_header(value),
+        Err(error) => Err(error),
+        Ok(None) => {
+            let body = render_placeholder_template(split.body, context);
+            if let Some(message) = body.value.as_deref().and_then(body_frontmatter_error) {
+                Err(message.into())
+            } else {
+                return body;
+            }
+        }
+    };
+    match header {
+        Ok(yaml) => {
+            let mut body = render_placeholder_template(split.body, context);
+            body.value = body.value.map(|text| format!("---\n{yaml}---\n{text}"));
+            body
+        }
         Err(message) => RenderedTemplate {
             value: None,
             diagnostics: vec![Diagnostic::error("template.structuredInvalid", message)],
@@ -822,19 +921,15 @@ impl TemplateValueResolver<'_> {
         let mut output = String::new();
         let mut cursor = 0;
 
-        while let Some(start_relative) = template[cursor..].find("{{") {
-            let start = cursor + start_relative;
-            output.push_str(&template[cursor..start]);
-            let expression_start = start + 2;
-            let Some(end_relative) = template[expression_start..].find("}}") else {
+        for placeholder in placeholders(template) {
+            output.push_str(&template[cursor..placeholder.start]);
+            let Some(expression) = placeholder.expression else {
                 self.diagnostics.push(Diagnostic::error(
                     "placeholder.unclosed",
                     "Placeholder is missing a closing `}}`.",
                 ));
                 return None;
             };
-            let end = expression_start + end_relative;
-            let expression = template[expression_start..end].trim();
             let Some(value) = self.resolve_placeholder(expression) else {
                 self.diagnostics.push(Diagnostic::error(
                     "placeholder.unresolved",
@@ -843,7 +938,7 @@ impl TemplateValueResolver<'_> {
                 return None;
             };
             output.push_str(&value);
-            cursor = end + 2;
+            cursor = placeholder.end;
         }
 
         output.push_str(&template[cursor..]);
@@ -861,6 +956,32 @@ impl TemplateValueResolver<'_> {
         }
         None
     }
+}
+
+struct Placeholder<'a> {
+    start: usize,
+    end: usize,
+    expression: Option<&'a str>,
+}
+
+fn placeholders(text: &str) -> impl Iterator<Item = Placeholder<'_>> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        let start = cursor + text[cursor..].find("{{")?;
+        let rest = &text[start + 2..];
+        let expression = rest.split_once("}}").map(|(expression, tail)| {
+            cursor = text.len() - tail.len();
+            expression.trim()
+        });
+        if expression.is_none() {
+            cursor = text.len();
+        }
+        Some(Placeholder {
+            start,
+            end: cursor,
+            expression,
+        })
+    })
 }
 
 struct PlaceholderRenderer<'a> {
@@ -902,22 +1023,18 @@ fn render_template_with(
     let mut output = String::new();
     let mut cursor = 0;
 
-    while let Some(start_relative) = template[cursor..].find("{{") {
-        let start = cursor + start_relative;
-        output.push_str(&template[cursor..start]);
-        let expression_start = start + 2;
-        let Some(end_relative) = template[expression_start..].find("}}") else {
+    for placeholder in placeholders(template) {
+        output.push_str(&template[cursor..placeholder.start]);
+        let Some(expression) = placeholder.expression else {
             diagnostics.push(Diagnostic::error(
                 "placeholder.unclosed",
                 "Placeholder is missing a closing `}}`.",
             ));
             return None;
         };
-        let end = expression_start + end_relative;
-        let expression = template[expression_start..end].trim();
         let value = resolve(expression, diagnostics)?;
         output.push_str(&value);
-        cursor = end + 2;
+        cursor = placeholder.end;
     }
 
     output.push_str(&template[cursor..]);
@@ -2183,7 +2300,7 @@ ordinal: 01
 }
 
 #[cfg(test)]
-mod structured_template_tests {
+mod markdown_template_tests {
     use super::*;
     #[test]
     fn optional_absence_is_not_null_or_a_missing_text_fragment() {
@@ -2193,7 +2310,7 @@ mod structured_template_tests {
             runtime_values: BTreeMap::new(),
         };
         let source = "---\nvalue: '{{ input.value }}'\n---\nBody";
-        let rendered = render_structured_markdown_template(source, &context, &inputs)
+        let rendered = render_markdown_template(source, &context, &inputs)
             .value
             .unwrap();
         assert!(
@@ -2206,7 +2323,7 @@ mod structured_template_tests {
                 .contains_key(Value::String("value".into()))
         );
         context.input.insert("value".into(), Value::Null);
-        let rendered = render_structured_markdown_template(source, &context, &inputs)
+        let rendered = render_markdown_template(source, &context, &inputs)
             .value
             .unwrap();
         let document = crate::FormaMarkdownDocument::parse(&rendered);
@@ -2227,14 +2344,56 @@ mod structured_template_tests {
             "---\nvalue: '{{ input.value }}'\n---\n{{ input.value }}",
         ] {
             assert!(
-                render_structured_markdown_template(invalid, &context, &inputs)
+                render_markdown_template(invalid, &context, &inputs)
                     .value
                     .is_none()
             );
         }
     }
     #[test]
-    fn legacy_text_rendering_remains_literal() {
+    fn markdown_templates_accept_resolved_yaml_scalars_and_literal_exclamation_marks() {
+        let inputs = BTreeMap::from([("value".into(), CreateInput::default())]);
+        let context = PlaceholderContext {
+            input: [("value".into(), Value::from(42))].into(),
+            runtime_values: BTreeMap::new(),
+        };
+        let template = "---\ntitle: !!str 123\ncount: !!int '4'\nvalue: !!str '{{ input.value }}'\nlabel: '!private text'\n---\nBody";
+        let source = render_markdown_template(template, &context, &inputs)
+            .value
+            .unwrap();
+        let fields = crate::FormaMarkdownDocument::parse(&source)
+            .frontmatter
+            .value
+            .unwrap();
+        assert_eq!(fields["title"], "123");
+        assert_eq!(fields["count"], 4);
+        assert_eq!(fields["value"], 42);
+        assert_eq!(fields["label"], "!private text");
+    }
+
+    #[test]
+    fn whole_yaml_values_keep_types_while_embedded_values_are_text() {
+        let inputs = BTreeMap::from([("value".into(), CreateInput::default())]);
+        for value in [Value::Bool(false), Value::from(42), Value::from("true")] {
+            let context = PlaceholderContext {
+                input: [("value".into(), value.clone())].into(),
+                runtime_values: [("flag".into(), Value::Bool(true))].into(),
+            };
+            let template = "---\r\nitems: ['{{ input.value }}']\r\nflag: '{{ runtime.values.flag }}'\r\nlabel: 'item {{ input.value }}'\r\n---\r\n{{ input.value }}";
+            let source = render_markdown_template(template, &context, &inputs)
+                .value
+                .unwrap();
+            let doc = crate::FormaMarkdownDocument::parse(&source);
+            let fields = doc.frontmatter.value.unwrap();
+            assert_eq!(fields["items"][0], value);
+            assert_eq!(fields["flag"], true);
+            assert_eq!(fields["label"], format!("item {}", doc.body));
+            assert_eq!(doc.body, value_to_string(&value).unwrap());
+        }
+    }
+
+    #[test]
+    fn markdown_body_substitution_is_literal_and_single_pass() {
         let context = PlaceholderContext {
             input: [(
                 "value".into(),
@@ -2244,7 +2403,7 @@ mod structured_template_tests {
             runtime_values: BTreeMap::new(),
         };
         assert_eq!(
-            render_placeholder_template("\"{{ input.value }}\"", &context)
+            render_markdown_template("\"{{ input.value }}\"", &context, &BTreeMap::new())
                 .value
                 .as_deref(),
             Some("\"a\"b\n{{ input.other }}\"")

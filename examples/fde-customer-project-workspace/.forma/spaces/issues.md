@@ -53,7 +53,6 @@ create:
     directory: "issues"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/issue.md"
-    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

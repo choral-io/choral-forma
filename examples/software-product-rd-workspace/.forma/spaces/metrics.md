@@ -35,7 +35,6 @@ create:
   directory: "metrics"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/metric.md"
-  templateMode: structuredMarkdown
   inputs:
     title:
       required: true

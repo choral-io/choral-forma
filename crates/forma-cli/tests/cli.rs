@@ -3091,6 +3091,33 @@ fn create_reports_path_conflicts_and_unknown_inputs_as_json_failures() {
 }
 
 #[test]
+fn create_rejects_a_typed_default_that_violates_the_rendered_schema() {
+    let root = fixture_root("create-invalid-default");
+    copy_starter_workspace(&root);
+    let path = root.join(".forma/spaces/notes.md");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, config.replace("default: \"\"", "default: 42")).unwrap();
+    for preview in [true, false] {
+        let mut command = forma(&root);
+        command.args(["create", "notes", "--input", "title=Probe", "--json"]);
+        if preview {
+            command.arg("--preview");
+        }
+        let output = command.output().unwrap();
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success(), "{result}");
+        assert_eq!(result["diagnostics"][0]["code"], "schema.type.invalid");
+        assert_eq!(result["diagnostics"][0]["path"], "notes/probe.md");
+        if preview {
+            assert_eq!(result["target"]["writable"], true);
+            assert_eq!(result["content"]["frontmatter"]["summary"], 42);
+        }
+        assert!(!root.join("notes/probe.md").exists());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn create_preview_and_dry_run_render_without_writing() {
     let root = fixture_root("create-preview");
     std::fs::create_dir_all(&root).unwrap();
