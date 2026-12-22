@@ -28,6 +28,10 @@ Use wikilinks when that is natural for your local content workflow:
 
 When another page links here, the page detail view can show it in the Backlinks section. This helps readers discover why a page matters.
 
+## References in Fields
+
+Open [[tasks/add-team-notes|Add Team Notes]]. Its prose links to the guide on organizing spaces. The `owners` list points to `members/sam-rivera` and `blockedBy` points to `tasks/review-getting-started-workspace`. The task schema uses named `entryRef` types to constrain those relationships. A link in a paragraph alone cannot assign an owner or create a dependency.
+
 ## Graph Views
 
 Graph is a view mode, not a special global feature. This getting-started workspace includes `.forma/views/graph.md` for cross-space links and `.forma/views/guide.md` for guide-page links.

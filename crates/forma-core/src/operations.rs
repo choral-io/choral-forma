@@ -4800,6 +4800,7 @@ pub fn operation_error_diagnostic(error: OperationError) -> Diagnostic {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -6300,6 +6301,46 @@ imports:
     }
 
     #[test]
+    fn starter_templates_preserve_supplied_reference_lists() {
+        let root = fixture_root("starter-reference-inputs");
+        copy_dir_all(
+            repository_root().join("examples/getting-started-workspace"),
+            &root,
+        )
+        .unwrap();
+        for group in ["tasks", "guidelines"] {
+            let mut inputs = BTreeMap::from([
+                (
+                    "title".to_string(),
+                    Value::String("Review \"draft\"".into()),
+                ),
+                (
+                    "owners".into(),
+                    Value::Sequence(vec![Value::String("members/mira-chen".into())]),
+                ),
+                (
+                    "reviewers".into(),
+                    Value::Sequence(vec![Value::String("members/sam-rivera".into())]),
+                ),
+            ]);
+            if group == "tasks" {
+                inputs.insert("assignees".into(), inputs["reviewers"].clone());
+                inputs.insert(
+                    "blockedBy".into(),
+                    Value::Sequence(vec![Value::String("tasks/add-team-notes".into())]),
+                );
+            }
+            let preview = create_preview(&root, group, inputs.clone()).unwrap();
+            assert_eq!(preview.status, OperationStatus::Passed);
+            let fields = preview.content.frontmatter.unwrap();
+            for (name, value) in inputs {
+                assert_eq!(fields[name.as_str()], value, "{group}.{name}");
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn create_preview_resolves_create_plan_without_writing() {
         let root = fixture_root("create-preview-plan");
         fs::create_dir_all(&root).unwrap();
@@ -6335,7 +6376,12 @@ imports:
             Value::String("preview-note".to_string())
         );
         assert!(preview.inputs["createdAt"].value.as_str().is_some());
-        assert!(preview.content.source.contains("title: \"Preview Note\""));
+        assert_eq!(
+            FormaMarkdownDocument::parse(&preview.content.source)
+                .frontmatter
+                .value,
+            preview.content.frontmatter
+        );
         assert_eq!(
             preview
                 .content

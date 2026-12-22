@@ -18,8 +18,9 @@ The example includes:
 - `.forma/spaces/index.md`: the primary `spaces` taxonomy index page;
 - `.forma/spaces/*.md`: term definitions for the configured spaces and their create flows;
 - `.forma/spaces/templates/`: templates for creating new pages in the spaces taxonomy;
-- `.forma/views/`: saved table, list, kanban, and graph view pages;
-- `.forma/local/*.md`: optional private configuration loaded only because this getting-started workspace's `.forma.md` explicitly imports that pattern.
+- `notes/.index.md` supplies the directory introduction and `notes/index.md` is an ordinary entry;
+- `.forma/views/` contains eight views across list, table, kanban, graph, calendar and Gantt modes;
+- `.forma/local/*.md`: optional machine-specific configuration loaded only because this getting-started workspace's `.forma.md` explicitly imports that pattern.
 
 Serve it locally with:
 
@@ -35,17 +36,23 @@ Workspace-level guidelines live in `.forma.md`. In this getting-started workspac
 
 Included configuration nodes use their configuration path as identity; `kind` describes how the node behaves. All persisted configuration file references are workspace-relative POSIX paths resolved from the directory that contains `.forma.md`, regardless of the file that contains the reference.
 
-Forma does not interpret `.gitignore` as workspace semantics. Personal or private configuration should be introduced through explicit configuration such as this getting-started workspace's `.forma/local/*.md` import pattern, or through a future `--config` style mechanism, rather than by relying on ignored path names alone. This getting-started workspace's `.gitignore` keeps `.forma/local/` uncommitted for copied workspaces, but Forma loads those files only because `.forma.md` names the pattern.
+## Try the workspace
 
-Markdown configuration nodes can use `<!-- forma:content -->` as the explicit slot for generated content such as taxonomy terms, term pages, or view projections. If the slot is omitted, Forma should append the generated content after the Markdown body.
+Run these commands from the repository root with Forma installed.
 
-Saved views use `source.type: pages` for ordinary projections over recognized pages. Page-source views filter by higher-level semantics such as taxonomy values rather than file globs. Taxonomy filters use list values, even when matching a single term. Table columns are objects so labels and future display options can be added without changing the column shape. Runtime field bindings use explicit paths: user frontmatter fields are addressed as `fields.*`, file facts as `source.*`, primary taxonomy data as `taxonomy.*`, and full taxonomy membership as `taxonomies.*`. Queries use `field`, matching table columns and sort entries, rather than a separate `target` key. Result ordering remains a view-level `sort` block; kanban columns may define their own local `sort` because each column is a separate result group.
-
-Create templates use simple quoted `{{ ... }}` placeholders in frontmatter and Markdown body content. Generated list or object fields can use ordinary YAML defaults from term inputs when they should stay structured values:
-
-```yml
-title: "{{ input.title }}"
-assignees: []
+```sh
+forma --workspace examples/getting-started-workspace config summary --sources --json
+forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+forma --workspace examples/getting-started-workspace skills list --json
+forma --workspace examples/getting-started-workspace skills get getting-started-workspace-operations
+forma --workspace examples/getting-started-workspace view render --all --json
+forma --workspace examples/getting-started-workspace create tasks --input title='Review "launch" notes' --preview --json
 ```
 
-The initial transform helper set should stay small. The getting-started workspace currently depends on `slugify` for filename input defaults.
+Open [Saved Views](notes/saved-views.md) for the June 2026 sample schedule and [Create Pages](notes/create-pages.md) for the template and preview details. [Getting Started](notes/getting-started.md) covers local and static reading.
+
+## Copying and publishing
+
+`forma init` writes a minimal configuration and a CLI skill. Copy this example, including its dotfiles, if you want the configured groups and sample pages. Replace the synthetic records and check every reference before sharing.
+
+Git ignores `.forma/local/` here. Forma imports `.forma/local/*.md` explicitly, so those files can change the effective workspace and static export. Keep secrets and private material outside configured inputs. Review the effective configuration and exported files before publishing.

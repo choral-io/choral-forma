@@ -1,8 +1,8 @@
 ---
 title: "{{ input.title }}"
 summary: "{{ input.summary }}"
-owners: []
-reviewers: []
+owners: "{{ input.owners }}"
+reviewers: "{{ input.reviewers }}"
 createdAt: "{{ input.createdAt }}"
 updatedAt: "{{ input.updatedAt }}"
 ---

@@ -7,28 +7,23 @@ updatedAt: "2026-06-03T18:00:00Z"
 
 # Create Pages
 
-The current WebApp is read-only, but the getting-started workspace still shows how future create flows should be described by files.
+The WebApp reads the files. Use the CLI to preview a new task. Run this command from the repository root with Forma installed.
 
-Each term can define:
+```sh
+forma --workspace examples/getting-started-workspace create tasks \
+  --input title='Review "launch" notes' --input dueDate=2026-06-18 --preview --json
+```
 
-- where new pages are written;
-- which template to use;
-- which inputs the user or tool should provide;
-- which default values should be filled by runtime helpers.
+Look for `target.path`, `target.writable`, `target.conflict` and `content.frontmatter`. A successful preview shows `tasks/review-launch-notes.md`, status `todo` and the supplied date. It creates no files. In your own workspace, check the diagnostics and target before running the same command without `--preview`.
 
-For example, `.forma/spaces/tasks.md` points to `.forma/spaces/templates/task.md`. The term defines inputs such as title, status, priority, owners, assignees, reviewers, and due date. The template turns those inputs into ordinary Markdown frontmatter and body content.
+## How the template works
+
+`.forma/spaces/tasks.md` declares the inputs. It derives a filename with `slugify` and uses `structuredMarkdown` to serialize values in `.forma/spaces/templates/task.md`. Quotes in the title remain part of the title. Omit `dueDate` to leave the field out.
 
 ```yaml
 title: "{{ input.title }}"
-status: "{{ input.status }}"
-priority: "{{ input.priority }}"
-owners: []
+owners: "{{ input.owners }}"
+dueDate: "{{ input.dueDate }}"
 ```
 
-The generated page is still just a Markdown file under `tasks/`. It can be edited in a normal editor and later appears in the Tasks space and kanban view. Guideline terms work the same way: the create flow stays visible in the repository instead of hiding inside application state.
-
-Getting-started task pages can then point directly to operating guidance such as [[guidelines/task-selection|Task Selection]].
-
-## Why This Matters
-
-Create flows should not depend on hidden application state. A teammate should be able to review the create behavior by reading the taxonomy term and template files.
+The default `owners` value is an empty list. CLI `--input` values are strings, so leave list inputs at their defaults. Edit the list in Markdown to add member paths, then run `forma check --json` and `forma workspace health --json` from the workspace root. See [[guidelines/task-selection|Task Selection]] before assigning work.

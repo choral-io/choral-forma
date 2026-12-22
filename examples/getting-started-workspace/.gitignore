@@ -1,4 +1,4 @@
-# Starter-specific private configuration.
+# Optional configuration for this copy. Imported files affect Forma even when ignored.
 #
 # Forma loads these files only because .forma.md imports them.
 # Git keeps them local to the copied workspace.

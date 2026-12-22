@@ -44,6 +44,21 @@ The [Notes directory](./#start-here) gets its title, summary, and Markdown body 
 
 When updating an older bookmark such as `/preview/pages/notes/markdown-reader#image`, use `/preview/notes/markdown-reader.md#image`. Keep the deployment prefix and any query parameters or heading fragment that still apply to the destination.
 
+## Inspect the Example
+
+Run these commands from the repository root with Forma installed. Compare the configured groups with the explanation for one task, then inspect the workspace guidance and all eight views.
+
+```sh
+forma --workspace examples/getting-started-workspace config summary --sources --json
+forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+forma --workspace examples/getting-started-workspace skills list --json
+forma --workspace examples/getting-started-workspace skills get getting-started-task-selection
+forma --workspace examples/getting-started-workspace view render --all --json
+forma --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
+```
+
+`forma init` creates a minimal configuration and CLI skill. To keep this example's content and views, copy the workspace with its dotfiles. Review all imports before publishing, including Git-ignored `.forma/local/*.md` files.
+
 ## How It Works
 
 Forma reads `.forma.md`, follows its imports, scans the configured Markdown files, and builds the read model for pages, taxonomies, views, references, diagnostics, and WebApp navigation context.

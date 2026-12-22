@@ -44,6 +44,21 @@ forma --workspace examples/getting-started-workspace site build \
 
 如果旧书签是 `/preview/pages/notes/markdown-reader#image`，请改为 `/preview/notes/markdown-reader.md#image`。迁移时保留部署前缀，以及目标页面仍需使用的查询参数和标题锚点。
 
+## 检查示例配置
+
+安装 Forma 后，在仓库根目录运行以下命令。先查看内容组和单个任务的归类依据，再查看工作区指南和全部八个视图。
+
+```sh
+forma --workspace examples/getting-started-workspace config summary --sources --json
+forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+forma --workspace examples/getting-started-workspace skills list --json
+forma --workspace examples/getting-started-workspace skills get getting-started-task-selection
+forma --workspace examples/getting-started-workspace view render --all --json
+forma --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
+```
+
+`forma init` 只生成最小配置和 CLI 技能。如果想沿用示例内容和视图，请一并复制隐藏文件。发布前检查所有导入文件，包括被 Git 忽略但由配置显式加载的 `.forma/local/*.md`。
+
 ## 工作方式
 
 Forma 读取 `.forma.md`，跟随其中的 imports 配置，扫描已配置的 Markdown 文件，并为页面、分类、导航、视图和引用构建读取模型。

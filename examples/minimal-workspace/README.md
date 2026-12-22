@@ -7,7 +7,8 @@ Use this when you want to understand the bootstrap shape before adding richer sp
 Verify it with:
 
 ```sh
-forma --workspace examples/minimal-workspace config inspect --json
+forma --workspace examples/minimal-workspace config summary --sources --json
+forma --workspace examples/minimal-workspace create notes --input title='First note' --preview --json
 forma --workspace examples/minimal-workspace check --json
 forma --workspace examples/minimal-workspace workspace health --json
 ```

@@ -18,15 +18,15 @@ Choral Forma turns a local folder of Markdown files into a read-only content wor
 - [[notes/organize-with-spaces|Organize With Spaces]] shows how pages are grouped.
 - [[notes/markdown-reader|Markdown Reader]] demonstrates ordinary Markdown rendering.
 - [[notes/connect-pages|Connect Pages]] shows links, backlinks, and graph browsing.
-- [[notes/saved-views|Saved Views]] explains table, list, kanban, and graph views.
-- [[notes/create-pages|Create Pages]] shows how future create flows can be described with term inputs and templates.
-- [[guidelines/workspace-operations|Guidelines]] show how shared operating guidance can live beside notes and tasks.
+- [[notes/saved-views|Saved Views]] follows tasks across the board, calendar and timeline.
+- [[notes/create-pages|Create Pages]] shows how to preview a new entry with the CLI.
+- [[guidelines/workspace-operations|Workspace Operations]] describes how to maintain a shared copy.
 
 ## Suggested First Steps
 
-1. Open the Pages route and inspect this note.
-2. Switch to the Context and Outline panels on the right.
-3. Open the Spaces route to see how notes, tasks, members, and guidelines are grouped.
-4. Open Views to compare list, table, kanban, and graph projections.
+1. In **Files**, open the [Notes directory](./#start-here). Compare its introduction with the separate [index document](./index.md).
+2. Use **Outline** to jump between headings. In **Related documents**, compare incoming and outgoing links.
+3. In **Workspace**, open **Spaces** and explore the Notes, Tasks, Members and Guidelines collections.
+4. Open **Views** to compare the task board, calendar and timeline. Try the list, tables and graphs to explore the same records from other angles.
 
-This getting-started workspace is intentionally small. Replace these example files with your team's own Markdown when you are ready to try Choral Forma on a real workspace.
+To adapt the example, replace the sample files with your own records and check the references.

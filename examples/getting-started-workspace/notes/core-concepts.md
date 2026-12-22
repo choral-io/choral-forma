@@ -23,11 +23,11 @@ A term is one value inside a taxonomy. In this getting-started workspace, `notes
 
 ## View
 
-A view is a saved projection over pages. The same Markdown files can appear as a table, list, kanban board, or graph without moving the source files. [[notes/saved-views|Saved Views]] walks through the included examples.
+A view is a saved projection over pages. The same Markdown files can appear as a table, list, kanban board, graph, calendar or Gantt timeline without moving the source files. [[notes/saved-views|Saved Views]] walks through the included examples.
 
 ## Reference
 
-References come from ordinary Markdown links and wikilinks. They power outgoing links, backlinks, and graph edges.
+Body links and wikilinks connect prose. Fields declared as `entryRef` connect records by role, such as owner or predecessor. [[notes/connect-pages|Connect Pages]] compares both sources.
 
 ## Template
 
