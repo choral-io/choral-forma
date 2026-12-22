@@ -35,6 +35,7 @@ create:
   directory: "design"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/content.md"
+  templateMode: structuredMarkdown
   inputs:
     title:
       required: true

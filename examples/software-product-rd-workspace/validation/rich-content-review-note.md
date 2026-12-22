@@ -15,7 +15,7 @@ This validation note records a normal review of [Atlas Notes](../product/atlas-n
 
 The planning beta remains **ready for focused review**. The team should keep repository Markdown as the source of truth and use `forma check --json` before accepting release evidence.
 
-- Product scope is documented in [Atlas Notes](../product/atlas-notes.md#scope).
+- Product scope is documented in [Atlas Notes](../product/atlas-notes.md#current-scope).
 - The architecture follows [[architecture/planning-record-architecture]].
 - Release evidence is collected in [[releases/planning-beta]].
 

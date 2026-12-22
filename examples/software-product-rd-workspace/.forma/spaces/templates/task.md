@@ -7,6 +7,8 @@ priority: "{{ input.priority }}"
 owners: []
 assignees: []
 reviewers: []
+startDate: "{{ input.startDate }}"
+endDate: "{{ input.endDate }}"
 blockedBy: []
 relatedTo: []
 createdAt: "{{ input.createdAt }}"

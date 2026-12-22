@@ -43,8 +43,8 @@ When copying this workspace, replace the sample product, members, release dates,
 
 ## Local Configuration
 
-Use `.forma/local/` only for local Forma configuration or machine-specific overrides. Do not put product knowledge, research notes, task drafts, or personal triage content in `.forma/local/`, and do not reference `.forma/local/` from shared records.
+This workspace explicitly imports `.forma/local/*.md`. Git ignores those files, but they can still affect the reader and static output. Keep private material outside configured inputs. Do not put product knowledge, research notes, task drafts, or personal triage content in `.forma/local/`, and do not reference `.forma/local/` from shared records.
 
 ## Configuration Changes
 
-Before changing spaces, templates, views, field names, or relationship types, describe the affected content paths and expected migration impact. After config changes, run `forma config inspect --json`, `forma check --json`, and `forma workspace health --json`.
+Before changing spaces, templates, views, field names, or relationship types, describe the affected content paths and expected migration impact. After config changes, run `forma config summary --sources --json`, `forma check --json`, and `forma workspace health --json`.

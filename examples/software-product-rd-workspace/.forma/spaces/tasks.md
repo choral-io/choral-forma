@@ -33,6 +33,10 @@ schema:
       type: list
       items:
         type: member
+    startDate:
+      type: date
+    endDate:
+      type: date
     blockedBy:
       type: list
       items:
@@ -53,11 +57,16 @@ create:
   directory: "tasks"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/task.md"
+  templateMode: structuredMarkdown
   inputs:
     title:
       required: true
     summary:
       default: ""
+    startDate:
+      type: date
+    endDate:
+      type: date
     slug:
       type: string
       default: "{{ input.title }}"

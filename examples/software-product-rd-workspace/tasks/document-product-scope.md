@@ -10,6 +10,8 @@ assignees:
   - members/ava-patel
 reviewers:
   - members/noah-kim
+startDate: "2026-06-29"
+endDate: "2026-06-30"
 blockedBy: []
 relatedTo:
   - product/atlas-notes

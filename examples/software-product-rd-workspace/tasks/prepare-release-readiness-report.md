@@ -10,6 +10,8 @@ assignees:
   - members/ava-patel
 reviewers:
   - members/noah-kim
+startDate: "2026-07-06"
+endDate: "2026-07-08"
 blockedBy: []
 relatedTo:
   - releases/planning-beta

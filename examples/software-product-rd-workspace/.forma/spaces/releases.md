@@ -18,7 +18,7 @@ schema:
     version:
       type: string
     date:
-      type: string
+      type: date
     owners:
       type: list
       items:
@@ -45,6 +45,7 @@ create:
   directory: "releases"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/release.md"
+  templateMode: structuredMarkdown
   inputs:
     title:
       required: true
@@ -54,7 +55,6 @@ create:
       default: ""
     date:
       type: date
-      default: ""
     slug:
       type: string
       default: "{{ input.title }}"

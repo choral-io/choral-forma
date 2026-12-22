@@ -10,6 +10,8 @@ assignees:
   - members/noah-kim
 reviewers:
   - members/ava-patel
+startDate: "2026-07-01"
+endDate: "2026-07-03"
 blockedBy: []
 relatedTo:
   - validation/task-board-readiness

@@ -41,6 +41,7 @@ create:
   directory: "research"
   filename: "{{ input.slug }}.md"
   template: ".forma/spaces/templates/research.md"
+  templateMode: structuredMarkdown
   inputs:
     title:
       required: true

@@ -9,6 +9,8 @@ owners:
 assignees: []
 reviewers:
   - members/noah-kim
+startDate: "2026-07-01"
+endDate: "2026-07-02"
 blockedBy:
   - tasks/document-product-scope
 relatedTo:

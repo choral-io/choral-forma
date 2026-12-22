@@ -10,6 +10,8 @@ assignees:
   - members/noah-kim
 reviewers:
   - members/ava-patel
+startDate: "2026-07-09"
+endDate: "2026-07-10"
 blockedBy:
   - tasks/prepare-release-readiness-report
 relatedTo:

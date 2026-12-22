@@ -12,10 +12,16 @@ Start here:
 - `tasks/` for delivery work and board status.
 - `guidelines/` for how humans and Agents should maintain the workspace.
 
-Verify the workspace with:
+## Read the pilot schedule
+
+Open **Views** and compare **Task Board**, **Delivery Timeline**, **Release Calendar** and **Release Scope**. The timeline shows five dated tasks, two explicit dependencies and one unscheduled backlog item. The calendar shows the July 15, 2026 beta. All dates belong to the fictional plan. Changing a date does not move a card or approve a release.
+
+Verify the workspace from the repository root.
 
 ```sh
-forma --workspace examples/software-product-rd-workspace config inspect --json
+forma --workspace examples/software-product-rd-workspace config summary --sources --json
+forma --workspace examples/software-product-rd-workspace view render --all --json
+forma --workspace examples/software-product-rd-workspace create releases --input title='Next pilot' --input date=2026-08-12 --preview --json
 forma --workspace examples/software-product-rd-workspace check --json
 forma --workspace examples/software-product-rd-workspace workspace health --json
 ```
