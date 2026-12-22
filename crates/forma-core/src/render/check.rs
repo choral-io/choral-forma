@@ -464,6 +464,9 @@ fn check_temporal_bindings(
             .and_then(Value::as_str)
             .and_then(normalized_field_path)
     };
+    // An invalid start prevents only the pairwise type check. The end must
+    // still be temporal, and the Gantt auxiliary bindings are independent.
+    let mut compatible_start = None;
     for (name, auxiliary) in [
         ("start", None),
         ("end", None),
@@ -485,7 +488,7 @@ fn check_temporal_bindings(
                 return false;
             };
             if name == "end"
-                && let Some(start) = target("start")
+                && let Some(start) = compatible_start
             {
                 return temporal::field_node(schema, start)
                     .ok()
@@ -504,9 +507,8 @@ fn check_temporal_bindings(
                 .with_path(path)
                 .with_location(frontmatter_field_location(&format!("{mode}.{name}.field"))),
             );
-            if name == "start" {
-                return;
-            }
+        } else if name == "start" {
+            compatible_start = Some(field);
         }
     }
 }

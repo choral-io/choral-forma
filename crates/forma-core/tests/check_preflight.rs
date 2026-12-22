@@ -503,6 +503,55 @@ fn view_filters_and_temporal_bindings_follow_configured_schemas() {
 }
 
 #[test]
+fn invalid_gantt_start_does_not_hide_independent_binding_warnings() {
+    let ws = Workspace::new();
+    ws.group(
+        "schema:
+  type: object
+  fields:
+    label: {type: string}
+    due: {type: date}
+    opened: {type: datetime}",
+        "",
+    );
+    let check = |bindings: &str, expected: &[&str]| {
+        ws.view(&format!("mode: gantt\ngantt:\n{bindings}"), "");
+        let result = check_workspace(&ws.0);
+        assert_eq!(result.status, OperationStatus::Warning, "{result:?}");
+        assert_eq!(result.diagnostics.len(), expected.len(), "{result:?}");
+        for name in expected {
+            let location = DiagnosticLocation::Frontmatter {
+                field: format!("gantt.{name}.field"),
+                index: None,
+            };
+            assert!(
+                result.diagnostics.iter().any(|d| {
+                    d.code == "view.bindingSchemaInvalid" && d.location.as_ref() == Some(&location)
+                }),
+                "{name}: {result:?}"
+            );
+        }
+    };
+    let bindings = "  start: {field: fields.missing}
+  end: {field: fields.due}
+  progress: {field: fields.label}
+  milestone: {field: fields.label}
+  dependencies: {field: fields.label}";
+    let warnings = ["start", "progress", "milestone", "dependencies"];
+    check(bindings, &warnings);
+    ws.write("local/a.md", "---\ndue: 2026-09-01\nlabel: Example\n---\n");
+    check(bindings, &warnings);
+    check(
+        "  start: {field: fields.label}\n  end: {field: fields.missing}",
+        &["start", "end"],
+    );
+    check(
+        "  start: {field: fields.opened}\n  end: {field: fields.due}",
+        &["end"],
+    );
+}
+
+#[test]
 fn impossible_dates_are_check_only_and_only_for_date_schemas() {
     let ws = Workspace::new();
     ws.group("schema:\n  type: object\n  fields:\n    dates: {type: list, items: {type: date}}\n    label: {type: string}","create:\n  directory: local\n  filename: next.md\n  template: blueprints/custom.md");
