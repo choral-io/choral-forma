@@ -132,7 +132,11 @@ cargo build --locked --bin forma
 pnpm check:examples -- --forma-bin target/debug/forma
 ```
 
-The gate runs `config summary --sources`, `check`, and `workspace health` for each example. It also builds the minimal, product R&D, and FDE examples under `/preview` and checks representative HTML pages against their sitemaps. The Getting Started export runs in a dedicated browser check in CI. For the FDE examples, the gate verifies partition contracts and workspace-local references, checks for sensitive data, and runs the engineering fixture and its Node tests. It also checks that the exported sites exclude the other workspace's overview and the unreferenced engineering fixture files.
+The gate runs `config summary --sources`, `check`, `workspace health` and `view render --all`. It previews creates with English, Chinese and quoted inputs, then builds every example at `/preview` and checks internal links, fragments, resources and representative sitemap entries. A dedicated browser suite also exercises Getting Started in the WebApp and static reader.
+
+The FDE checks cover partition contracts, workspace-local references and sensitive data. They register generated guidelines in temporary copies, compare each task with its board column and reject references to the wrong content group. The checks compare the documented commands, results and rendered evidence with the three synthetic regression profiles. Each export excludes the other workspace's overview and the unreferenced engineering fixture files.
+
+The same command verifies two internal workspaces. [Forma Validation](fixtures/forma-validation/samples/workspace/healthy-workspace-baseline.md) keeps standalone Markdown samples with a known set of health warnings. [Temporal Views](fixtures/temporal-views/README.md) deliberately returns errors for some operations. The gate compares diagnostic codes, affected paths and severities for each operation.
 
 After the builds above, run the Getting Started browser check locally with `pnpm exec playwright install chromium --no-shell` and `pnpm test:browser:getting-started`. The Playwright report and failure evidence are under `dist/getting-started-browser/`.
 
