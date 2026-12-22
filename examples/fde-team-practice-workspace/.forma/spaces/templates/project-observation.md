@@ -5,10 +5,10 @@ type: project-source-index
 status: "{{ input.status }}"
 synthetic: "true"
 sourceEngagementKey: ENG-SYN-001
-customerKey: C-SYN-001
-projectKey: P-SYN-001
+customerKey: "{{ input.customerKey }}"
+projectKey: "{{ input.projectKey }}"
 environment: unspecified
-customerRef: customers/c-017
+customerRef: "{{ input.customerRef }}"
 sources: []
 allowedShare: mechanism-only
 relatedTo: []

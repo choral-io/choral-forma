@@ -6,6 +6,21 @@ The directories are team conventions. Each stable record type has its own config
 
 `ENG-SYN-001` is a narrative scenario key only. This workspace contains no cross-workspace import or entry reference, original customer path, credential, synchronization, authorization, or automatic promotion.
 
+## Read the evidence
+
+Use Result Comparison to examine both environments, Practice Graph to follow the evidence into review, and Project Observation to inspect attention metadata.
+
+## Create a guideline
+
+The title and filename can use Chinese. Supply a distinct `skillId` of 1–64 lowercase ASCII letters, digits or single interior hyphens and a non-empty `summary` of up to 1024 characters.
+
+```sh
+forma --workspace examples/fde-team-practice-workspace create guidelines --input title='交付复核' \
+  --input skillId=review-synthetic-delivery --input summary='Review local records before approval.' --preview --json
+```
+
+In a copy, inspect the preview, create the file and adapt the `## Agent Skill` section to the approved procedure. After review, add the returned path to `guidelines` in `.forma.md`. From the workspace root, verify `forma check --json`, `forma skills list --json` and `forma skills get review-synthetic-delivery`.
+
 ## Run
 
 Run from the repository root with the current checkout's Forma CLI:
@@ -18,6 +33,15 @@ cargo run -q -p forma-cli -- --workspace examples/fde-team-practice-workspace wo
 cargo run -q -p forma-cli -- --workspace examples/fde-team-practice-workspace inspect evidence-cards/acknowledgement-window-comparison.md --json
 cargo run -q -p forma-cli -- --workspace examples/fde-team-practice-workspace view render .forma/views/evidence-review.md --json
 ```
+
+To preview a revalidation, choose the local project explicitly. Check that the key and reference identify the same project before writing. A preview validates field shapes. Run `forma check --json` after editing to resolve the named project and customer references against their configured content groups.
+
+```sh
+cargo run -q -p forma-cli -- --workspace examples/fde-team-practice-workspace create revalidations \
+  --input title='P-051 replay check' --input projectKey=P-051 --input projectRef=projects/p-051 --preview --json
+```
+
+Project observations also require a local customer reference and its key. Supply a unique source ID when adding a communication index.
 
 The evidence card must resolve two local project references:
 

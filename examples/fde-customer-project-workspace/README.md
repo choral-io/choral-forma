@@ -8,6 +8,21 @@ The fixture also keeps explicit JSON Schema contracts beside the structured data
 
 `ENG-SYN-001` is a narrative association key only. This workspace does not import, join, authorize, synchronize, or promote content across workspaces.
 
+## Read the evidence
+
+Use Delivery Board to see what needs review, Profile Results to compare the three runs, and Investigation Graph to trace the decision.
+
+## Create a guideline
+
+The title and filename can use Chinese. Supply a distinct `skillId` of 1–64 lowercase ASCII letters, digits or single interior hyphens and a non-empty `summary` of up to 1024 characters.
+
+```sh
+forma --workspace examples/fde-customer-project-workspace create guidelines --input title='交付复核' \
+  --input skillId=review-synthetic-delivery --input summary='Review local records before approval.' --preview --json
+```
+
+In a copy, inspect the preview, create the file and adapt the `## Agent Skill` section to the approved procedure. After review, add the returned path to `guidelines` in `.forma.md`. From the workspace root, verify `forma check --json`, `forma skills list --json` and `forma skills get review-synthetic-delivery`.
+
 ## Run
 
 Run from the repository root with the current checkout's Forma CLI:
@@ -17,7 +32,7 @@ cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace
 cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace check --json
 cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace workspace health --json
 cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace workspace explain customers/c-017.md --json
-cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace create asks --input title='Synthetic preview ask' --preview --json
+cargo run -q -p forma-cli -- --workspace examples/fde-customer-project-workspace create asks --input title='Synthetic preview ask' --input customerKey=C-017 --preview --json
 ```
 
 The preview must report `status: passed`, zero errors/warnings, `target.writable: true`, `target.conflict: false`, and `target.path: asks/synthetic-preview-ask.md`; it must not create a file. `asks` is the configured content group for the `asks/` partition, not a Forma built-in domain.

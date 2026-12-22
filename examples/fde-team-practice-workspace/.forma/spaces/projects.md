@@ -43,7 +43,7 @@ schema:
             type: string
             required: true
         customerRef:
-            type: entryRef
+            type: customer
             required: true
         sources:
             type: list
@@ -62,6 +62,7 @@ create:
     directory: "projects"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/project-observation.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -73,6 +74,12 @@ create:
             transform: slugify
         status:
             default: draft
+        customerKey:
+            required: true
+        projectKey:
+            required: true
+        customerRef:
+            required: true
 conventions:
     titleField: fields.title
     summaryField: fields.summary

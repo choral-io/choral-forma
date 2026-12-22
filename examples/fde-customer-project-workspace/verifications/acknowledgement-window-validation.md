@@ -27,6 +27,9 @@ relatedTo:
     - communications/validation-review
 sources:
     - engineering/regression-test
+    - verifications/profile-staging
+    - verifications/profile-production-naive
+    - verifications/profile-production-adjusted
     - decisions/use-replay-guard-and-profile-specific-window
 tags:
     - verification

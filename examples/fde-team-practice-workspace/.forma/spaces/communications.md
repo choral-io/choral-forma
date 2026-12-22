@@ -40,7 +40,7 @@ schema:
             type: string
             required: true
         projectRef:
-            type: entryRef
+            type: project
             required: true
         relatedTo:
             type: list
@@ -51,6 +51,7 @@ create:
     directory: "communications"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/source-index.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -62,6 +63,10 @@ create:
             transform: slugify
         status:
             default: draft
+        projectRef:
+            required: true
+        sourceId:
+            required: true
 conventions:
     titleField: fields.title
     summaryField: fields.summary

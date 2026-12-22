@@ -5,7 +5,7 @@ type: ask
 status: "{{ input.status }}"
 synthetic: "true"
 engagementKey: ENG-SYN-001
-customerKey: C-SYN-001
+customerKey: "{{ input.customerKey }}"
 sources: []
 relatedTo: []
 ---

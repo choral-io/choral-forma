@@ -1,8 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
-import { parseDocument } from "yaml";
+import { parseDocument, stringify } from "yaml";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const customerWorkspace = resolve(repoRoot, "examples/fde-customer-project-workspace");
@@ -471,11 +473,16 @@ function resolveLocalRef(workspaceRoot, value, field, ownerPath, errors) {
     const workspaceRelative = relative(workspaceRoot, absolute);
     if (workspaceRelative.startsWith(`..${sep}`) || workspaceRelative === ".." || !existsSync(absolute)) {
         errors.push(`${relativeLabel(ownerPath)}:${field}: unresolved workspace-local reference ${value}`);
+        return;
     }
+    return absolute;
 }
 
 function checkWorkspaceBoundary(workspaceRoot, errors, counters, { strictRelativePaths = false } = {}) {
     const workspaceFiles = allFiles(workspaceRoot);
+    const templates = new Set(
+        (partitionContracts.get(workspaceRoot) ?? []).map(({ template }) => resolve(workspaceRoot, template)),
+    );
     const workspaceConfigPath = resolve(workspaceRoot, ".forma.md");
     const workspaceConfig = readFrontmatter(workspaceConfigPath);
     for (const importedPath of workspaceConfig.imports ?? []) {
@@ -528,11 +535,18 @@ function checkWorkspaceBoundary(workspaceRoot, errors, counters, { strictRelativ
                 errors.push(`${label}: sensitive frontmatter field ${field}`);
             }
             if (referenceFields.has(field)) {
+                // Only a configured template can defer a scalar reference to a matching create input.
+                if (templates.has(path) && value === `{{ input.${field} }}`) continue;
                 const values = Array.isArray(value) ? value : [value];
                 for (const reference of values) {
                     const before = errors.length;
-                    resolveLocalRef(workspaceRoot, reference, field, path, errors);
+                    const target = resolveLocalRef(workspaceRoot, reference, field, path, errors);
                     if (errors.length > before) counters.crossWorkspaceEntryRef += 1;
+                    const key =
+                        field === "projectRef" ? "projectKey" : field === "customerRef" ? "customerKey" : undefined;
+                    if (target && key && key in frontmatter && readFrontmatter(target)[key] !== frontmatter[key]) {
+                        errors.push(`${label}: ${key} does not match ${reference}`);
+                    }
                 }
             }
             if (field === "engagementKey" || field === "sourceEngagementKey") {
@@ -731,9 +745,18 @@ export function checkFdePartitionContracts(readFormaJson, workspacePath, label, 
             errors.push(`${label} ${contract.group}: missing partition contract guideline`);
         }
         const schemaFields = new Map((group.schemaFields ?? []).map((field) => [field.path, field]));
+        const requiredInputs = new Set(
+            group.create?.inputs.filter((input) => input.required).map((input) => input.name),
+        );
         for (const field of contract.required) {
             if (!schemaFields.get(field)?.required) {
                 errors.push(`${label} ${contract.group}: schema field ${field} must be required`);
+            }
+            if (
+                ["customerKey", "customerRef", "projectKey", "projectRef", "sourceId"].includes(field) &&
+                !requiredInputs.has(field)
+            ) {
+                errors.push(`${label} ${contract.group}: create must require ${field}`);
             }
         }
 
@@ -764,44 +787,217 @@ export function checkFdePartitionContracts(readFormaJson, workspacePath, label, 
     }
 }
 
+function checkDeliveryBoard(call) {
+    const tasks = call(["list", "--space", "tasks"]).entries;
+    const board = call(["view", "render", "delivery-board"]).render;
+    const cards = board.columns.flatMap(({ id, items }) =>
+        items.map((item) => {
+            assert.equal(item.fields.status.value, id, item.path);
+            return item.path;
+        }),
+    );
+    assert.deepEqual(cards.sort(), tasks.map((task) => task.path).sort(), "Every task must have exactly one card");
+}
+
+function updateCopy(path, change) {
+    const fields = readFrontmatter(path);
+    change(fields);
+    const source = readFileSync(path, "utf8");
+    const body = source.slice(source.indexOf("\n---", 3));
+    writeFileSync(path, "---\n" + stringify(fields).trimEnd() + body);
+}
+
+// Exercise registration and invalid references only inside a disposable copy.
+export function checkFdeCreation(workspace, temporary, read) {
+    const contracts = partitionContracts.get(workspace.path);
+    if (!contracts) return;
+    const copy = resolve(temporary, workspace.name + "-create");
+    cpSync(workspace.path, copy, { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() });
+    const call = (args, exit = 0) =>
+        read(copy, [...args, "--json"], workspace.name + " " + args.slice(0, 2).join(" "), exit);
+    const create = (group, inputs) => {
+        const args = [
+            "create",
+            group,
+            ...Object.entries(inputs).flatMap(([key, value]) => ["--input", key + "=" + value]),
+        ];
+        const preview = call([...args, "--preview"]);
+        assert.equal(preview.status, "passed");
+        assert.ok(preview.target.writable);
+        const result = call(args);
+        assert.equal(result.status, "passed");
+        assert.equal(result.created.path, preview.target.path);
+        return result.created.path;
+    };
+    const skillId = "review-synthetic-delivery";
+    const guideline = create("guidelines", {
+        title: "交付复核",
+        summary: "Review local records before approval.",
+        skillId,
+    });
+    updateCopy(resolve(copy, ".forma.md"), (config) => config.guidelines.push(guideline));
+    assert.equal(call(["check"]).status, "passed");
+    const listed = call(["skills", "list"]).skills.find((skill) => skill.id === skillId);
+    assert.equal(listed?.sourcePath, guideline);
+    const { skill } = call(["skills", "get", skillId]);
+    assert.equal(skill.sourcePath, guideline);
+    assert.equal(skill.projection, "section");
+    assert.match(skill.content, /^## Agent Skill$/mu);
+    if (workspace.path === customerWorkspace) {
+        for (const status of ["draft", "doing", "blocked", "reviewing", "done"]) {
+            create("tasks", { title: "Sample " + status, status });
+        }
+        const invalid = call(
+            ["create", "tasks", "--preview", "--input", "title=Unknown state", "--input", "status=unknown"],
+            1,
+        );
+        assert.equal(invalid.diagnostics[0].code, "schema.enum.valueInvalid");
+        checkDeliveryBoard(call);
+    } else {
+        const expected = [];
+        for (const { path, required } of contracts) {
+            for (const field of ["customerRef", "projectRef", "sourceProjects", "projectRefs"]) {
+                if (!required.includes(field)) continue;
+                const wrong = field === "customerRef" ? "projects/p-042" : "customers/c-017";
+                updateCopy(resolve(copy, path), (fields) => {
+                    fields[field] = Array.isArray(fields[field]) ? [wrong] : wrong;
+                });
+                expected.push([path, field, wrong]);
+            }
+        }
+        const invalid = call(["check"], 1);
+        assert.deepEqual(
+            invalid.diagnostics.map((d) => [d.code, d.path, d.location.field, d.actual]).sort(),
+            expected.map((row) => ["entryRef.unresolved", ...row]).sort(),
+        );
+    }
+    console.log(workspace.name + "-creation-contracts=passed");
+}
+
+// These local expectations are independent of the Markdown and of the runner output.
+// Never execute a command obtained from a workspace document.
+const profiles = [
+    {
+        name: "staging",
+        label: "fixture-positive",
+        projectKey: "P-042",
+        environment: "staging",
+        exit: 0,
+        passed: 4,
+        failed: 0,
+    },
+    {
+        name: "production-naive",
+        label: "fixture-negative",
+        projectKey: "P-051",
+        environment: "production-like",
+        exit: 1,
+        passed: 2,
+        failed: 2,
+    },
+    {
+        name: "production-adjusted",
+        label: "fixture-adjusted",
+        projectKey: "P-051",
+        environment: "production-like",
+        exit: 0,
+        passed: 4,
+        failed: 0,
+    },
+].map((profile) => {
+    const { name, projectKey, exit, passed, failed } = profile;
+    const config = "config/" + name + ".json";
+    const input = name === "staging" ? "fixtures/staging-events.json" : "fixtures/production-events.json";
+    return {
+        ...profile,
+        config,
+        input,
+        projectRef: "projects/" + projectKey.toLowerCase(),
+        verification: `verifications/profile-${name}.md`,
+        practice: `verification/${projectKey.toLowerCase()}-${name}-result.md`,
+        result: exit === 0 ? "passed" : "failed-by-design",
+        output: `fixture=ack-window profile=${name} cases=4 passed=${passed} failed=${failed}`,
+        command: `node engineering/fixture/scripts/run-regression.mjs --config engineering/fixture/${config} --input engineering/fixture/${input}`,
+    };
+});
+
+export function checkFdeProfile(name, verification, practice) {
+    const profile = profiles.find((p) => p.name === name);
+    assert.ok(profile, name);
+    assert.deepEqual(verification.commands, [profile.command], profile.verification + " commands");
+    assert.deepEqual(verification.expected, [profile.output], profile.verification + " expected");
+    assert.deepEqual(practice.actual, [profile.output], profile.practice + " actual");
+    for (const key of ["projectKey", "projectRef", "environment"]) {
+        assert.equal(practice[key], profile[key], profile.practice + " " + key);
+    }
+    assert.equal(practice.status, profile.result, profile.practice + " status");
+    for (const [path, record] of [
+        [profile.verification, verification],
+        [profile.practice, practice],
+    ]) {
+        assert.equal(record.result, profile.result, path + " result");
+        assert.equal(record.exitStatus, String(profile.exit), path + " exitStatus");
+    }
+}
+
+export function checkFdeResultRows(items, kind) {
+    const rows = new Map(items.map(({ path, fields }) => [path, fields]));
+    assert.equal(items.length, profiles.length + (kind === "verification" ? 1 : 0));
+    for (const profile of profiles) {
+        const path = profile[kind];
+        const fields = rows.get(path);
+        assert.ok(fields, path);
+        assert.equal(fields["fields.result"].value, profile.result, path);
+        assert.equal(fields["fields.exitStatus"].value, String(profile.exit), path);
+        if (kind === "practice") {
+            assert.equal(fields["fields.projectRef"].reference.path, profile.projectRef + ".md", path);
+            assert.equal(fields["fields.environment"].value, profile.environment, path);
+            assert.deepEqual(fields["fields.actual"].value, [profile.output], path);
+        }
+    }
+    if (kind === "verification") {
+        const aggregate = rows.get("verifications/acknowledgement-window-validation.md");
+        assert.equal(aggregate["fields.result"].value, "passed-with-limits");
+        assert.equal(
+            aggregate["fields.exitStatus"].value,
+            "staging=0; production-naive=1 expected; production-adjusted=0",
+        );
+    }
+}
+
 export function checkFdeEngineeringFixture(run, errors) {
     const fixtureRoot = resolve(customerWorkspace, "engineering/fixture");
     const commands = [
-        {
-            label: "fixture-positive",
-            config: "config/staging.json",
-            input: "fixtures/staging-events.json",
-            expectedExit: 0,
-            expectedOutput: "fixture=ack-window profile=staging cases=4 passed=4 failed=0",
-        },
-        {
-            label: "fixture-negative",
-            config: "config/production-naive.json",
-            input: "fixtures/production-events.json",
-            expectedExit: 1,
-            expectedOutput: "fixture=ack-window profile=production-naive cases=4 passed=2 failed=2",
-        },
-        {
-            label: "fixture-adjusted",
-            config: "config/production-adjusted.json",
-            input: "fixtures/production-events.json",
-            expectedExit: 0,
-            expectedOutput: "fixture=ack-window profile=production-adjusted cases=4 passed=4 failed=0",
-        },
+        ...profiles.map((profile) => profile.command),
+        "node --test engineering/fixture/tests/ack-window.test.mjs",
     ];
-    for (const command of commands) {
+    for (const path of ["engineering/regression-test.md", "verifications/acknowledgement-window-validation.md"]) {
+        const record = readFrontmatter(resolve(customerWorkspace, path));
+        if (!isDeepStrictEqual(record.commands, commands))
+            errors.push(path + ": regression commands differ from the fixture");
+    }
+    for (const profile of profiles) {
         const result = run(
             "node",
-            ["scripts/run-regression.mjs", "--config", command.config, "--input", command.input],
+            ["scripts/run-regression.mjs", "--config", profile.config, "--input", profile.input],
             fixtureRoot,
         );
         const output = result.stdout.trim();
-        if (result.exitStatus !== command.expectedExit || output !== command.expectedOutput) {
+        try {
+            checkFdeProfile(
+                profile.name,
+                readFrontmatter(resolve(customerWorkspace, profile.verification)),
+                readFrontmatter(resolve(practiceWorkspace, profile.practice)),
+            );
+        } catch (error) {
+            errors.push(`${profile.label}: ${error.message}`);
+        }
+        if (result.exitStatus !== profile.exit || output !== profile.output) {
             errors.push(
-                `${command.label}: expected exit ${command.expectedExit} and ${command.expectedOutput}, got exit ${result.exitStatus} and ${output}`,
+                `${profile.label}: expected exit ${profile.exit} and ${profile.output}, got exit ${result.exitStatus} and ${output}`,
             );
         }
-        console.log(`${command.label}=exit:${result.exitStatus} output:${output}`);
+        console.log(`${profile.label}=exit:${result.exitStatus} output:${output}`);
     }
     const tests = run("node", ["--test", "tests/ack-window.test.mjs"], fixtureRoot);
     if (tests.exitStatus !== 0)

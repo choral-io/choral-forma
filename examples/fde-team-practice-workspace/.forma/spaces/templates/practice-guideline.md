@@ -8,7 +8,7 @@ synthetic: "true"
 engagementKey: ENG-SYN-001
 tags: []
 skill:
-    id: "{{ input.slug }}"
+    id: "{{ input.skillId }}"
     title: "{{ input.title }}"
     description: "{{ input.summary }}"
     projection: section
@@ -21,6 +21,8 @@ relatedTo: []
 
 {{ input.summary }}
 
-## Guideline boundary
+## Agent Skill
 
-Use reviewed practice conditionally. Read current project facts and revalidate before reuse.
+Use this guideline to assess a reviewed practice for a new project. Compare each project's environment and evidence, retain the failing case, and record why the practice still applies or needs adjustment.
+
+Stop for human review before accepting or promoting the practice. Run `forma check --json` and verify the local references and revalidation result.

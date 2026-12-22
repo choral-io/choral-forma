@@ -48,6 +48,7 @@ create:
     directory: "communications"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/communication-index.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -59,6 +60,8 @@ create:
             transform: slugify
         status:
             default: draft
+        sourceId:
+            required: true
 conventions:
     titleField: fields.title
     summaryField: fields.summary

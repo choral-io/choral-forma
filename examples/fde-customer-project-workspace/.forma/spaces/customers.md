@@ -48,6 +48,7 @@ create:
     directory: "customers"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/customer-fact.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -59,6 +60,8 @@ create:
             transform: slugify
         status:
             default: draft
+        customerKey:
+            required: true
 conventions:
     titleField: fields.title
     summaryField: fields.summary

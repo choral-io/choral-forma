@@ -56,6 +56,7 @@ create:
     directory: "patterns"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/pattern.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

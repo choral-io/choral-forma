@@ -5,12 +5,12 @@ type: verification-result
 status: "{{ input.status }}"
 synthetic: "true"
 engagementKey: ENG-SYN-001
-projectKey: P-SYN-001
+projectKey: "{{ input.projectKey }}"
 environment: unspecified
 result: pending
 exitStatus: not-run
 actual: []
-projectRef: projects/p-042
+projectRef: "{{ input.projectRef }}"
 relatedTo: []
 ---
 

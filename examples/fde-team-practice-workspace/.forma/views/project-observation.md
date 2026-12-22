@@ -1,19 +1,31 @@
 ---
 schemaVersion: 1
 kind: view
-mode: list
 title: Project Observation
+mode: table
 display:
     order: 20
-description: Minimal synthetic portfolio observation metadata, not a portfolio built into Forma.
+description: Team-defined attention metadata for the observed projects.
 source:
     type: pages
     taxonomy:
-        spaces:
-            - customers
-            - projects
-            - communications
-            - portfolio-observation
+        spaces: [portfolio-observation]
+table:
+    columns:
+        - field: fields.title
+          label: Observation
+          link:
+              target: entry
+        - field: fields.projectRefs
+          label: Projects
+        - field: fields.stage
+          label: Stage
+        - field: fields.ownerRole
+          label: Owner role
+        - field: fields.blockerClass
+          label: Blocker
+        - field: fields.lastHealthStatus
+          label: Last check
 sort:
     - field: fields.lastHealthStatus
       direction: asc
@@ -23,6 +35,6 @@ sort:
 
 # Project Observation
 
-Only de-identified source metadata, stage, owner role, blocker class, health status, and practice signal belong in this team-defined observation layer.
+Follow the project references to inspect the underlying observations. This table keeps each shared observation in one row.
 
 <!-- forma:content -->

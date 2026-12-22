@@ -5,9 +5,9 @@ type: revalidation
 status: "{{ input.status }}"
 synthetic: "true"
 engagementKey: ENG-SYN-001
-projectKey: P-SYN-001
+projectKey: "{{ input.projectKey }}"
 environment: unspecified
-projectRef: projects/p-042
+projectRef: "{{ input.projectRef }}"
 sources: []
 result: pending
 reason: ""

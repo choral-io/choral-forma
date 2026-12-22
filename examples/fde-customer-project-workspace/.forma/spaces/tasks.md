@@ -24,7 +24,7 @@ schema:
             value: task
             required: true
         status:
-            type: string
+            type: deliveryStatus
             required: true
         synthetic:
             type: const
@@ -42,6 +42,7 @@ create:
     directory: "tasks"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/task.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -52,7 +53,14 @@ create:
             default: "{{ input.title }}"
             transform: slugify
         status:
+            type: select
             default: draft
+            options:
+                - { value: draft, label: Draft }
+                - { value: doing, label: In progress }
+                - { value: blocked, label: Blocked }
+                - { value: reviewing, label: In review }
+                - { value: done, label: Done }
 conventions:
     titleField: fields.title
     summaryField: fields.summary

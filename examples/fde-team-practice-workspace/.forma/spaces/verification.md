@@ -51,7 +51,7 @@ schema:
                 type: string
             required: true
         projectRef:
-            type: entryRef
+            type: project
             required: true
         relatedTo:
             type: list
@@ -62,6 +62,7 @@ create:
     directory: "verification"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/verification-result.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
@@ -73,6 +74,10 @@ create:
             transform: slugify
         status:
             default: draft
+        projectKey:
+            required: true
+        projectRef:
+            required: true
 conventions:
     titleField: fields.title
     summaryField: fields.summary

@@ -5,7 +5,7 @@ type: customer-fact
 status: "{{ input.status }}"
 synthetic: "true"
 engagementKey: ENG-SYN-001
-customerKey: C-SYN-001
+customerKey: "{{ input.customerKey }}"
 environment: unspecified
 relatedTo: []
 ---

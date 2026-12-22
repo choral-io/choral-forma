@@ -5,9 +5,9 @@ type: communication-index
 status: "{{ input.status }}"
 synthetic: "true"
 engagementKey: ENG-SYN-001
-sourceId: SRC-SYN-001
+sourceId: "{{ input.sourceId }}"
 sourceKind: synthetic-external-record
-projectRef: projects/p-042
+projectRef: "{{ input.projectRef }}"
 relatedTo: []
 ---
 

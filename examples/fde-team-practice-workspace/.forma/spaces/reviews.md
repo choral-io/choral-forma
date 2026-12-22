@@ -56,6 +56,7 @@ create:
     directory: "reviews"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/human-review.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

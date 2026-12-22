@@ -45,6 +45,7 @@ create:
     directory: "roles"
     filename: "{{ input.slug }}.md"
     template: ".forma/spaces/templates/role.md"
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true
