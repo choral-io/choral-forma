@@ -54,6 +54,7 @@ create:
     directory: cases
     filename: "{{ input.slug }}.md"
     template: .forma/spaces/templates/case.md
+    templateMode: structuredMarkdown
     inputs:
         title:
             required: true

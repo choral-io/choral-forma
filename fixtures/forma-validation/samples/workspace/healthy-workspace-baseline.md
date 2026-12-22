@@ -2,7 +2,7 @@
 schemaVersion: 1
 kind: validation-sample
 title: Healthy Workspace Baseline
-summary: Links the first-batch validation cases and records the expected workspace health diagnostics.
+summary: Links the validation cases and records the expected workspace health diagnostics.
 stage: done
 priority: P0
 area: workspace
@@ -21,7 +21,7 @@ relatedSamples:
 
 The unified fixture workspace must remain valid, deterministic, and free of intentional configuration failures.
 
-## First-Batch Cases
+## Validation Cases
 
 - [[cases/workspace-navigation-and-quick-open]]
 - [[cases/markdown-reader-rich-content]]
@@ -30,6 +30,10 @@ The unified fixture workspace must remain valid, deterministic, and free of inte
 - [[cases/kanban-overflow-and-sticky-header]]
 - [[cases/graph-projection-and-interaction]]
 - [[cases/responsive-shell-and-theme]]
+- [[cases/calendar-agenda-and-keyboard-navigation]]
+- [[cases/gantt-dependencies-and-complete-list]]
+- [[cases/directory-links-and-publication]]
+- [[cases/create-preview-and-conflicts]]
 
 ## Corpus Cycle
 

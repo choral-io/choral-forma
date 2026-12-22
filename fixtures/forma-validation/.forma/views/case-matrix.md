@@ -2,7 +2,7 @@
 schemaVersion: 1
 kind: view
 title: Validation Case Matrix
-description: Searchable overview of the first-batch validation specifications.
+description: Overview of the active validation cases and their stable assertion IDs.
 mode: table
 display:
     order: 10

@@ -20,7 +20,7 @@ sampleRefs:
 viewPaths:
     - ".forma/views/case-matrix.md"
 operations:
-    - config.inspect
+    - config.summary
     - list
     - inspect
     - serve
