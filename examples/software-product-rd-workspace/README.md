@@ -16,14 +16,14 @@ Start here:
 
 Open **Views** and compare **Task Board**, **Delivery Timeline**, **Release Calendar** and **Release Scope**. The timeline shows five dated tasks, two explicit dependencies and one unscheduled backlog item. The calendar shows the July 15, 2026 beta. All dates belong to the fictional plan. Changing a date does not move a card or approve a release.
 
-Verify the workspace from the repository root.
+From the repository root, use this checkout's CLI to preview a release and verify the workspace.
 
 ```sh
-forma --workspace examples/software-product-rd-workspace config summary --sources --json
-forma --workspace examples/software-product-rd-workspace view render --all --json
-forma --workspace examples/software-product-rd-workspace create releases --input title='Next pilot' --input date=2026-08-12 --preview --json
-forma --workspace examples/software-product-rd-workspace check --json
-forma --workspace examples/software-product-rd-workspace workspace health --json
+cargo run -q -p forma-cli -- --workspace examples/software-product-rd-workspace config summary --sources --json
+cargo run -q -p forma-cli -- --workspace examples/software-product-rd-workspace view render --all --json
+cargo run -q -p forma-cli -- --workspace examples/software-product-rd-workspace create releases --input title='Next pilot' --input date=2026-08-12 --preview --json
+cargo run -q -p forma-cli -- --workspace examples/software-product-rd-workspace check --json
+cargo run -q -p forma-cli -- --workspace examples/software-product-rd-workspace workspace health --json
 ```
 
 This template is not a full project-management system. It keeps the first copyable version small so teams can add spaces and fields only after they have repeated evidence that they need them.

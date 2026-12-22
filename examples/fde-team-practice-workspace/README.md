@@ -12,10 +12,10 @@ Use Result Comparison to examine both environments, Practice Graph to follow the
 
 ## Create a guideline
 
-The title and filename can use Chinese. Supply a distinct `skillId` of 1–64 lowercase ASCII letters, digits or single interior hyphens and a non-empty `summary` of up to 1024 characters.
+Run this preview from the repository root using the CLI from this checkout. The title and filename can use Chinese. Supply a distinct `skillId` of 1–64 lowercase ASCII letters, digits or single interior hyphens and a non-empty `summary` of up to 1024 characters.
 
 ```sh
-forma --workspace examples/fde-team-practice-workspace create guidelines --input title='交付复核' \
+cargo run -q -p forma-cli -- --workspace examples/fde-team-practice-workspace create guidelines --input title='交付复核' \
   --input skillId=review-synthetic-delivery --input summary='Review local records before approval.' --preview --json
 ```
 

@@ -38,16 +38,18 @@ Included configuration nodes use their configuration path as identity; `kind` de
 
 ## Try the workspace
 
-Run these commands from the repository root with Forma installed.
+Run these commands from the repository root. Use the CLI from this checkout so the template preserves quoted titles and list inputs.
 
 ```sh
-forma --workspace examples/getting-started-workspace config summary --sources --json
-forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
-forma --workspace examples/getting-started-workspace skills list --json
-forma --workspace examples/getting-started-workspace skills get getting-started-workspace-operations
-forma --workspace examples/getting-started-workspace view render --all --json
-forma --workspace examples/getting-started-workspace create tasks --input title='Review "launch" notes' --preview --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace config summary --sources --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills list --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills get getting-started-workspace-operations
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace view render --all --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace create tasks --input title='Review "launch" notes' --preview --json
 ```
+
+In the preview, verify that `content.frontmatter.title` is `Review "launch" notes`, `owners` is an empty list and `dueDate` is absent. The released 0.3.0 CLI cannot render this template without the former mode setting. Use the same checkout's CLI when working with a copy.
 
 Open [Saved Views](notes/saved-views.md) for the June 2026 sample schedule and [Create Pages](notes/create-pages.md) for the template and preview details. [Getting Started](notes/getting-started.md) covers local and static reading.
 

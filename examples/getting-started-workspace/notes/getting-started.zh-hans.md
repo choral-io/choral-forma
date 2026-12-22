@@ -19,7 +19,7 @@ cargo run -p forma-cli -- --workspace examples/getting-started-workspace serve
 
 ## 发布静态站点
 
-安装 Forma 后，在仓库根目录运行以下命令。把 `https://example.test` 换成你的站点地址，只填协议和域名。
+请在仓库根目录使用当前源码中的 CLI，以保留标题中的引号和列表字段。把 `https://example.test` 换成你的站点地址，只填协议和域名。
 
 ```sh
 forma --workspace examples/getting-started-workspace site build \
@@ -46,15 +46,15 @@ forma --workspace examples/getting-started-workspace site build \
 
 ## 检查示例配置
 
-安装 Forma 后，在仓库根目录运行以下命令。先查看内容组和单个任务的归类依据，再查看工作区指南和全部八个视图。
+请在仓库根目录使用当前源码中的 CLI，以保留标题中的引号和列表字段。先查看内容组和单个任务的归类依据，再查看工作区指南和全部八个视图。
 
 ```sh
-forma --workspace examples/getting-started-workspace config summary --sources --json
-forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
-forma --workspace examples/getting-started-workspace skills list --json
-forma --workspace examples/getting-started-workspace skills get getting-started-task-selection
-forma --workspace examples/getting-started-workspace view render --all --json
-forma --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace config summary --sources --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills list --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills get getting-started-task-selection
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace view render --all --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
 ```
 
 `forma init` 只生成最小配置和 CLI 技能。如果想沿用示例内容和视图，请一并复制隐藏文件。发布前检查所有导入文件，包括被 Git 忽略但由配置显式加载的 `.forma/local/*.md`。

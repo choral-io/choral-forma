@@ -20,11 +20,11 @@ tags: [templates, preview]
 
 ## Steps
 
-From this fixture root, inspect [[samples/workspace/workspace-config-inspection]] and run both previews.
+Inspect [[samples/workspace/workspace-config-inspection]]. Run both previews from the repository root using the CLI from this checkout.
 
 ```sh
-forma create cases --input title='Review "draft"' --preview --json
-forma create cases --input title='Create Preview and Conflicts' --preview --json
+cargo run -q -p forma-cli -- --workspace fixtures/forma-validation create cases --input title='Review "draft"' --preview --json
+cargo run -q -p forma-cli -- --workspace fixtures/forma-validation create cases --input title='Create Preview and Conflicts' --preview --json
 ```
 
 ## Expected Results

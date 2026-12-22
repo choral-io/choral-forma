@@ -128,7 +128,7 @@ export function checkPreviews(workspace, summary, read) {
             assert.ok(inputs[input.name], `Missing sample value for ${id}.${input.name}`);
             values[input.name] = inputs[input.name];
         }
-        for (const title of ["Review draft", "更新说明", 'Review "draft"']) {
+        for (const title of ["Review draft", "更新说明", 'Review "draft"', "Review\nsecond line"]) {
             const supplied = { [titleField]: title, ...values };
             const result = preview(id, supplied);
             assert.equal(result?.status, "passed", `${id} ${title}`);

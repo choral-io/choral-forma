@@ -114,14 +114,17 @@ Example workspaces are separate from this repository's `knowledge/` project work
 
 The FDE examples also show team-defined partition contracts: each stable record type has an explicit content group, schema, create template, and Agent-facing guidance. See each workspace's `guidelines/*partition-contracts.md`; these are example conventions, not Forma domain types.
 
-Check the example workspaces:
+These templates require a CLI that renders YAML values by default. The released 0.3.0 CLI uses text substitution when the template mode is omitted. It can reject list inputs or generate invalid YAML for quoted titles. Use the CLI built from the same checkout for these examples, including any copies. To check an installed CLI, run the [Getting Started preview](examples/getting-started-workspace/README.md#try-the-workspace) with that binary and verify the quoted title and list fields.
+
+Check the example workspaces from the repository root.
 
 ```sh
-forma --workspace examples/minimal-workspace check --json
-forma --workspace examples/getting-started-workspace check --json
-forma --workspace examples/software-product-rd-workspace check --json
-forma --workspace examples/fde-customer-project-workspace check --json
-forma --workspace examples/fde-team-practice-workspace check --json
+cargo build --locked --bin forma
+target/debug/forma --workspace examples/minimal-workspace check --json
+target/debug/forma --workspace examples/getting-started-workspace check --json
+target/debug/forma --workspace examples/software-product-rd-workspace check --json
+target/debug/forma --workspace examples/fde-customer-project-workspace check --json
+target/debug/forma --workspace examples/fde-team-practice-workspace check --json
 ```
 
 The example-workspace gate discovers every committed `examples/*` workspace with a `.forma.md` entry point and checks its Forma configuration, content, and health. It also runs the additional engineering fixture and boundary contracts for the FDE examples:
@@ -132,7 +135,7 @@ cargo build --locked --bin forma
 pnpm check:examples -- --forma-bin target/debug/forma
 ```
 
-The gate runs `config summary --sources`, `check`, `workspace health` and `view render --all`. It previews creates with English, Chinese and quoted inputs, then builds every example at `/preview` and checks internal links, fragments, resources and representative sitemap entries. A dedicated browser suite also exercises Getting Started in the WebApp and static reader.
+The gate runs `config summary --sources`, `check`, `workspace health` and `view render --all`. It previews creates with English, Chinese, quoted and multiline inputs, then builds every example at `/preview` and checks internal links, fragments, resources and representative sitemap entries. A dedicated browser suite also exercises Getting Started in the WebApp and static reader.
 
 The FDE checks cover partition contracts, workspace-local references and sensitive data. They register generated guidelines in temporary copies, compare each task with its board column and reject references to the wrong content group. The checks compare the documented commands, results and rendered evidence with the three synthetic regression profiles. Each export excludes the other workspace's overview and the unreferenced engineering fixture files.
 

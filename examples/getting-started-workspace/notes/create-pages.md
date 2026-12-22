@@ -7,10 +7,10 @@ updatedAt: "2026-06-03T18:00:00Z"
 
 # Create Pages
 
-The WebApp reads the files. Use the CLI to preview a new task. Run this command from the repository root with Forma installed.
+The WebApp reads the files. Use the CLI to preview a new task. Run this command from the repository root using the CLI from this checkout.
 
 ```sh
-forma --workspace examples/getting-started-workspace create tasks \
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace create tasks \
   --input title='Review "launch" notes' --input dueDate=2026-06-18 --preview --json
 ```
 
@@ -18,7 +18,7 @@ Look for `target.path`, `target.writable`, `target.conflict` and `content.frontm
 
 ## How the template works
 
-`.forma/spaces/tasks.md` declares the inputs. It derives a filename with `slugify` and uses `structuredMarkdown` to serialize values in `.forma/spaces/templates/task.md`. Quotes in the title remain part of the title. Omit `dueDate` to leave the field out.
+`.forma/spaces/tasks.md` declares the inputs. It derives a filename with `slugify`. Forma substitutes typed values in the YAML frontmatter of `.forma/spaces/templates/task.md` before serializing it. Quotes in the title remain part of the title. Omit `dueDate` to leave the field out.
 
 ```yaml
 title: "{{ input.title }}"

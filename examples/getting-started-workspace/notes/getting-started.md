@@ -46,15 +46,15 @@ When updating an older bookmark such as `/preview/pages/notes/markdown-reader#im
 
 ## Inspect the Example
 
-Run these commands from the repository root with Forma installed. Compare the configured groups with the explanation for one task, then inspect the workspace guidance and all eight views.
+Run these commands from the repository root. Use the CLI from this checkout so the template preserves quoted titles and list inputs. Compare the configured groups with the explanation for one task, then inspect the workspace guidance and all eight views.
 
 ```sh
-forma --workspace examples/getting-started-workspace config summary --sources --json
-forma --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
-forma --workspace examples/getting-started-workspace skills list --json
-forma --workspace examples/getting-started-workspace skills get getting-started-task-selection
-forma --workspace examples/getting-started-workspace view render --all --json
-forma --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace config summary --sources --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace workspace explain tasks/add-team-notes.md --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills list --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace skills get getting-started-task-selection
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace view render --all --json
+cargo run -q -p forma-cli -- --workspace examples/getting-started-workspace create tasks --input title='Review notes' --preview --json
 ```
 
 `forma init` creates a minimal configuration and CLI skill. To keep this example's content and views, copy the workspace with its dotfiles. Review all imports before publishing, including Git-ignored `.forma/local/*.md` files.
