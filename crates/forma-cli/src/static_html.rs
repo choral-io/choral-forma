@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use forma_core::render::ViewRenderFieldValue;
+use forma_core::render::{TableColumnLinkTarget, ViewRenderFieldValue};
 use forma_core::routes::{BROWSE_ROUTE_PATH, STATIC_DATA_ROUTE_PATH, VIEWS_ROUTE_PATH};
 use forma_core::{
     OperationStatus, StaticSiteDirectory, StaticSiteEntry, StaticSiteEntryVariant, StaticSiteRoute,
@@ -653,9 +653,12 @@ fn projection_html(
                     let cells = columns
                         .iter()
                         .map(|column| {
+                            let row_link = column.link.as_ref().map(|link| match link.target {
+                                TableColumnLinkTarget::Entry => item.path.as_str(),
+                            });
                             format!(
                                 "<td>{}</td>",
-                                field_html(item.fields.get(&column.field), entries_by_path, root_path)
+                                field_html(item.fields.get(&column.field), row_link, entries_by_path, root_path)
                             )
                         })
                         .collect::<String>();
@@ -743,11 +746,20 @@ fn projection_items(
 
 fn field_html(
     value: Option<&ViewRenderFieldValue>,
+    row_link: Option<&str>,
     entries_by_path: &BTreeMap<&str, &StaticSiteEntry>,
     root_path: &str,
 ) -> String {
     match value {
-        Some(ViewRenderFieldValue::Value { value }) => escape_html(&display_value(value)),
+        Some(ViewRenderFieldValue::Value { value }) => {
+            let label = display_value(value);
+            match row_link {
+                Some(path) if !label.is_empty() => {
+                    reference_html(path, &label, entries_by_path, root_path)
+                }
+                _ => escape_html(&label),
+            }
+        }
         Some(ViewRenderFieldValue::Reference { reference }) => reference_html(
             &reference.path,
             &reference.title,
@@ -792,19 +804,16 @@ fn reference_html(
     entries_by_path: &BTreeMap<&str, &StaticSiteEntry>,
     root_path: &str,
 ) -> String {
-    entries_by_path
-        .values()
-        .find(|entry| entry.path == path)
-        .map_or_else(
-            || escape_html(title),
-            |entry| {
-                format!(
-                    "<a class=\"link\" href=\"{}\">{}</a>",
-                    escape_attribute(&public_href(root_path, &entry.route_path)),
-                    escape_html(title)
-                )
-            },
-        )
+    entries_by_path.get(path).map_or_else(
+        || escape_html(title),
+        |entry| {
+            format!(
+                "<a class=\"link\" href=\"{}\">{}</a>",
+                escape_attribute(&public_href(root_path, &entry.route_path)),
+                escape_html(title)
+            )
+        },
+    )
 }
 
 pub(crate) struct PageShellOptions<'a> {
@@ -1137,6 +1146,60 @@ mod tests {
             ),
             r#"<script type="module" src="/preview/-/assets/app.js"></script>"#
         );
+    }
+
+    #[test]
+    fn static_table_links_nonempty_values_to_rows_and_keeps_reference_targets() {
+        let entry = |path: &str, route: &str| -> forma_core::StaticSiteEntry {
+            serde_json::from_value(serde_json::json!({
+                "id": path, "path": path, "routePath": route, "outputPath": "index.html",
+                "space": "items", "markdown": "", "html": "", "headings": [],
+                "outgoing": [], "backlinks": [], "variants": [], "status": "passed"
+            }))
+            .unwrap()
+        };
+        let row = entry("items/a b.md", "/items/a%20b.md");
+        let other = entry("items/other.md", "/items/other.md");
+        let by_path = BTreeMap::from([(row.path.as_str(), &row), (other.path.as_str(), &other)]);
+        let target = serde_json::json!({"path": other.path, "title": "Other & more"});
+        let projection: ViewRenderOutput = serde_json::from_value(serde_json::json!({
+            "kind": "table",
+            "columns": [
+                { "field": "label", "label": "Name", "link": { "target": "entry" } },
+                { "field": "count", "label": "Count", "link": { "target": "entry" } },
+                { "field": "title", "label": "Plain" },
+                { "field": "empty", "label": "Empty", "link": { "target": "entry" } },
+                { "field": "ref", "label": "Related", "link": { "target": "entry" } },
+                { "field": "refs", "label": "List", "link": { "target": "entry" } }
+            ],
+            "items": [
+                { "path": row.path, "fields": {
+                    "label": { "kind": "value", "value": "A < B & C" },
+                    "count": { "kind": "value", "value": 0 },
+                    "title": { "kind": "value", "value": "Plain text" },
+                    "empty": { "kind": "value", "value": [] },
+                    "ref": { "kind": "reference", "reference": target },
+                    "refs": { "kind": "referenceList", "references": [target, {"path": "absent.md", "title": "Missing"}] }
+                }},
+                { "path": "absent.md", "fields": {"label": {"kind": "value", "value": "Unknown <row>"}} }
+            ]
+        })).unwrap();
+        for (root, prefix) in [("/", ""), ("/preview", "/preview")] {
+            let html = projection_html(&projection, &by_path, root);
+            let row_href = format!(r#"href="{prefix}/items/a%20b.md""#);
+            let other_href = format!(r#"href="{prefix}/items/other.md""#);
+            assert!(html.contains(&format!("{row_href}>A &lt; B &amp; C</a>")));
+            assert!(html.contains(&format!("{row_href}>0</a>")));
+            assert!(html.contains("<td>Plain text</td><td></td>"));
+            assert_eq!(
+                html.matches(&format!("{other_href}>Other &amp; more</a>"))
+                    .count(),
+                2
+            );
+            assert!(html.contains("</a>, Missing</td>"));
+            assert!(html.contains("<td>Unknown &lt;row&gt;</td>"));
+            assert_eq!(html.matches("<a ").count(), 4);
+        }
     }
 
     #[test]
