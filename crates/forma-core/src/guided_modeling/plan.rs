@@ -121,17 +121,42 @@ fn path(value: &str) -> Result<WorkspacePath> {
 
 // Preserve the existing gate for errors and other warnings. Check-only
 // advisories about existing declarations need not prevent a new slice.
-fn blocks_modeling(check: &crate::index::CheckResult) -> bool {
+fn blocks_modeling(check: &crate::index::CheckResult, pending: Option<&SliceChoice>) -> bool {
     check
         .diagnostics
         .iter()
         .any(|diagnostic| match diagnostic.severity {
-            crate::DiagnosticSeverity::Error => true,
+            // A preconfigured view can name the very taxonomy or group being
+            // created. Only the baseline can defer these to verify() on the overlay.
+            crate::DiagnosticSeverity::Error => {
+                !pending.is_some_and(|choice| match diagnostic.code.as_str() {
+                    "view.taxonomyMissing"
+                    | "view.graphTaxonomyMissing"
+                    | "view.calendarTaxonomyMissing" => {
+                        diagnostic.actual.as_ref() == Some(&choice.taxonomy_id)
+                    }
+                    "view.ganttBindingInvalid" => {
+                        diagnostic.actual.as_ref() == Some(&choice.taxonomy_id)
+                            && matches!(&diagnostic.location,
+                                Some(crate::DiagnosticLocation::Frontmatter { field, .. })
+                                if field == "gantt.presentation.rows.colorBy.taxonomy")
+                    }
+                    "view.termMissing" => {
+                        diagnostic.actual.as_ref() == Some(&choice.group_id)
+                            && matches!(&diagnostic.location,
+                            Some(crate::DiagnosticLocation::Frontmatter {field, ..})
+                            if field == &format!("source.taxonomy.{}", choice.taxonomy_id))
+                    }
+                    _ => false,
+                })
+            }
             crate::DiagnosticSeverity::Info => false,
             crate::DiagnosticSeverity::Warning => !matches!(
                 diagnostic.code.as_str(),
                 "create.targetOutsideGroup"
                     | "template.entryRefUnresolved"
+                    | "view.bindingSchemaInvalid"
+                    | "view.bindingTargetInvalid"
                     | "schema.dateImpossible"
                     | "config.schemaVersionUnsupported"
             ),
@@ -150,7 +175,7 @@ fn snapshot(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<
         ));
     }
     let baseline = check_workspace(root);
-    if blocks_modeling(&baseline) {
+    if blocks_modeling(&baseline, Some(choice)) {
         return Err(fail(format!(
             "Workspace check must pass before modeling: {:?}",
             baseline.diagnostics
@@ -329,7 +354,7 @@ fn verify(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<()
     // Called only on the private validation copy. A synthetic entry never enters
     // the user workspace, including verification after a successful apply.
     let check = check_workspace(root);
-    if blocks_modeling(&check) {
+    if blocks_modeling(&check, None) {
         return Err(fail(format!(
             "Planned workspace check failed: {:?}",
             check.diagnostics
@@ -415,7 +440,7 @@ fn verify(root: &Path, choice: &SliceChoice, files: &[FilePreview]) -> Result<()
     let after = check_workspace(root);
     if inspected.status != OperationStatus::Passed
         || listed.status != OperationStatus::Passed
-        || blocks_modeling(&after)
+        || blocks_modeling(&after, None)
         || inspected.entry.space.as_deref() != Some(&choice.group_id)
         || !listed
             .entries
@@ -613,12 +638,16 @@ mod tests {
         let mut result = check_workspace(&root.0);
         assert_eq!(result.status, OperationStatus::Warning);
         prepare_plan(&root.0, &super::super::tests::observation()).unwrap();
-        assert!(!blocks_modeling(&result));
+        result.diagnostics.push(crate::Diagnostic::warning(
+            "view.bindingTargetInvalid",
+            "ineffective sort",
+        ));
+        assert!(!blocks_modeling(&result, None));
         result.diagnostics.push(crate::Diagnostic::warning(
             "config.unknownNodeKind",
             "unexpected node",
         ));
-        assert!(blocks_modeling(&result));
+        assert!(blocks_modeling(&result, None));
     }
 
     #[cfg(unix)]

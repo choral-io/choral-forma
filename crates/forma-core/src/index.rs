@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_yml::Value;
 
-use crate::config::{
-    ConfigError, ConfigSourcePath, DisplayOptions, FormaWorkspace, WorkspaceConfig, load_workspace,
-};
+use crate::config::{ConfigError, DisplayOptions, FormaWorkspace, WorkspaceConfig, load_workspace};
 use crate::diagnostics::{Diagnostic, DiagnosticLocation, DiagnosticSummary, OperationStatus};
 use crate::document::{
     DocumentReference, DocumentReferenceSyntax, ReferenceOccurrence, ReferenceOccurrenceResolution,
@@ -463,8 +461,7 @@ fn discover_impl(workspace: &FormaWorkspace, checking: bool) -> (Discovery, Disc
 
     let mut views = discover_views(
         workspace,
-        &workspace.model,
-        &workspace.config_sources,
+        checking,
         &path_index,
         &mut occurrences_by_source,
         &mut fragment_projections,
@@ -1031,8 +1028,7 @@ fn build_space_matchers(
 
 fn discover_views(
     workspace: &FormaWorkspace,
-    model: &ResolvedWorkspaceModel,
-    config_sources: &[ConfigSourcePath],
+    checking: bool,
     path_index: &PathIndex,
     occurrences_by_source: &mut BTreeMap<String, Vec<ReferenceOccurrence>>,
     fragment_projections: &mut BTreeMap<String, MarkdownFragmentProjection>,
@@ -1040,7 +1036,9 @@ fn discover_views(
 ) -> Vec<IndexView> {
     let mut views = Vec::new();
 
-    for relative in config_sources
+    let model = &workspace.model;
+    for relative in workspace
+        .config_sources
         .iter()
         .filter(|source| source.path.ends_with(".md") || source.path.ends_with(".mdx"))
         .map(|source| source.path.clone())
@@ -1100,6 +1098,9 @@ fn discover_views(
                     .with_path(relative.clone()),
             );
             continue;
+        }
+        if checking {
+            crate::render::check_view(workspace, &relative, source_text, &document, diagnostics);
         }
         let mut ignored_diagnostics = Vec::new();
         let mut occurrences = Vec::new();

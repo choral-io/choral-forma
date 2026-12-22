@@ -170,14 +170,16 @@ pub(super) fn validate(
             )),
         };
         if let Some((code, message)) = error {
-            diagnostics.push(
-                Diagnostic::error(code, message)
-                    .with_path(path)
-                    .with_location(DiagnosticLocation::Frontmatter {
-                        field: "calendar.presentation.events.colorBy".into(),
-                        index: None,
-                    }),
-            );
+            let mut diagnostic = Diagnostic::error(code, message)
+                .with_path(path)
+                .with_location(DiagnosticLocation::Frontmatter {
+                    field: "calendar.presentation.events.colorBy".into(),
+                    index: None,
+                });
+            if let (Some(taxonomy), None) = (color_by.taxonomy, color_by.field) {
+                diagnostic = diagnostic.with_actual(taxonomy);
+            }
+            diagnostics.push(diagnostic);
             valid = false;
         }
     }

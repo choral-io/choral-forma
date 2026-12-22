@@ -148,13 +148,20 @@ pub(super) fn validate(
             _ => false,
         };
         if !supported {
-            diagnostics.push(
-                Diagnostic::error(
-                    "view.ganttBindingInvalid",
-                    "Gantt color source requires one configured taxonomy or fields.<path> field.",
-                )
-                .with_path(path),
-            );
+            let mut diagnostic = Diagnostic::error(
+                "view.ganttBindingInvalid",
+                "Gantt color source requires one configured taxonomy or fields.<path> field.",
+            )
+            .with_path(path);
+            if let (Some(taxonomy), None) = (color.taxonomy, color.field) {
+                diagnostic = diagnostic.with_actual(taxonomy).with_location(
+                    DiagnosticLocation::Frontmatter {
+                        field: "gantt.presentation.rows.colorBy.taxonomy".into(),
+                        index: None,
+                    },
+                );
+            }
+            diagnostics.push(diagnostic);
             valid = false;
         }
     }
@@ -181,10 +188,22 @@ fn reference_kind(node: &SchemaNode, config: &WorkspaceConfig) -> Option<bool> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum AuxKind {
+pub(super) enum AuxKind {
     Boolean,
     Integer,
     Reference,
+}
+
+pub(super) fn auxiliary_kind(
+    node: &SchemaNode,
+    config: &WorkspaceConfig,
+    expected: AuxKind,
+) -> Option<bool> {
+    match expected {
+        AuxKind::Reference => reference_kind(node, config),
+        AuxKind::Boolean => matches!(node, SchemaNode::Boolean { .. }).then_some(false),
+        AuxKind::Integer => matches!(node, SchemaNode::Integer { .. }).then_some(false),
+    }
 }
 
 fn auxiliary_binding(
@@ -207,12 +226,8 @@ fn auxiliary_binding(
                 &field[7..],
             )?;
             let Some(node) = node else { continue };
-            let kind = match expected {
-                AuxKind::Reference => reference_kind(node, config),
-                AuxKind::Boolean => matches!(node, SchemaNode::Boolean { .. }).then_some(false),
-                AuxKind::Integer => matches!(node, SchemaNode::Integer { .. }).then_some(false),
-            }
-            .ok_or("Binding has an unsupported schema type.")?;
+            let kind = auxiliary_kind(node, config, expected)
+                .ok_or("Binding has an unsupported schema type.")?;
             if found.is_some_and(|previous| previous != kind) {
                 return Err("Binding types conflict across applicable schemas.");
             }

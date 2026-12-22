@@ -84,6 +84,67 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn pending_view_terms_must_be_resolved_by_the_proposed_model() {
+    let root = Fixture::new();
+    init_workspace(&root.0, "Study", "en", "UTC").unwrap();
+    let choice = observation();
+    let view = root.0.join(".forma/views/existing.md");
+    fs::create_dir_all(view.parent().unwrap()).unwrap();
+    let configure = |taxonomy: &str, terms: &str| {
+        fs::write(&view, format!("---\nschemaVersion: 1\nkind: view\ntitle: Existing\nmode: list\nsource: {{type: pages, taxonomy: {{{taxonomy}: [{terms}]}}}}\n---\n")).unwrap();
+    };
+    for (taxonomy, terms) in [
+        ("other", "observations"),
+        ("collections", "observations, missing"),
+    ] {
+        configure(taxonomy, terms);
+        assert!(prepare_plan(&root.0, &choice).is_err());
+        assert!(!root.0.join(&choice.layout.taxonomy_file).exists());
+    }
+    configure("collections", "observations");
+    let baseline = check_workspace(&root.0);
+    assert!(
+        baseline
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "view.taxonomyMissing")
+    );
+    let plan = prepare_plan(&root.0, &choice).unwrap();
+    assert!(!root.0.join(&choice.layout.taxonomy_file).exists());
+    apply_plan(&root.0, &plan, &plan.id).unwrap();
+    assert_eq!(check_workspace(&root.0).status, OperationStatus::Passed);
+}
+
+#[test]
+fn modeling_defers_only_color_taxonomies_the_plan_will_supply() {
+    let root = Fixture::new();
+    init_workspace(&root.0, "Study", "en", "UTC").unwrap();
+    let choice = observation();
+    let view = root.0.join(".forma/views/existing.md");
+    fs::create_dir_all(view.parent().unwrap()).unwrap();
+    for (mode, target) in [
+        ("graph", "nodes"),
+        ("calendar", "events"),
+        ("gantt", "rows"),
+    ] {
+        let start = if mode == "graph" {
+            ""
+        } else {
+            "  start: {field: fields.observedOn}\n"
+        };
+        for (color, valid) in [
+            ("taxonomy: other", false),
+            ("taxonomy: collections, field: fields.title", false),
+            ("taxonomy: collections", true),
+        ] {
+            fs::write(&view, format!("---\nschemaVersion: 1\nkind: view\ntitle: Existing\nmode: {mode}\n{mode}:\n{start}  presentation:\n    {target}:\n      colorBy: {{{color}}}\n---\n")).unwrap();
+            let plan = prepare_plan(&root.0, &choice);
+            assert_eq!(plan.is_ok(), valid, "{mode} {color}: {plan:?}");
+        }
+    }
+}
+
+#[test]
 fn observation_preview_creates_and_retrieves_a_real_entry() {
     let root = Fixture::new();
     assert_eq!(

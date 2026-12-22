@@ -62,6 +62,87 @@ impl Drop for Workspace {
 }
 
 #[test]
+fn configured_views_are_checked_without_rendering_or_changing_discovery() {
+    let ws = Workspace::new();
+    ws.write(
+        ".forma/views/ignored.md",
+        "---\nkind: view\nmode: typo\n---\n",
+    );
+    ws.view(
+        "mode: list\nsource: {type: pages, include: ['missing/**/*.md']}",
+        "",
+    );
+    ws.clean();
+    for (definition, body, code) in [
+        ("mode: llist", "", "view.modeInvalid"),
+        (
+            "mode: list\nquery: {field: fields.label, op: exists}",
+            "",
+            "view.queryInvalid",
+        ),
+        (
+            "mode: list\nquery: {all: [{op: exists, field: fields.label, any: [{op: exists, field: entry.title}]}]}",
+            "",
+            "view.queryInvalid",
+        ),
+        (
+            "mode: list\nsource: {type: pages, include: ['local/[']}",
+            "",
+            "view.sourceInvalid",
+        ),
+        (
+            "mode: list\nquery: {all: [{field: fields.label, op: equels, value: a}]}",
+            "",
+            "view.invalid",
+        ),
+        (
+            "mode: list\nquery: {all: [{field: fields.label, op: exists, value: a}]}",
+            "",
+            "view.queryInvalid",
+        ),
+        (
+            "mode: list\nquery: {all: [{field: fields.label, op: in, value: a}]}",
+            "",
+            "view.queryInvalid",
+        ),
+        (
+            "mode: list\nquery: {any: [{field: fields.label, op: contains}]}",
+            "",
+            "view.queryInvalid",
+        ),
+        (
+            "mode: kanban\nkanban:\n  columns:\n    - id: recent\n      label: Recent\n      query: {not: [{field: fields., op: exists}]}",
+            "",
+            "view.queryInvalid",
+        ),
+        ("mode: kanban", "", "view.invalid"),
+        ("mode: calendar", "", "view.calendarBindingInvalid"),
+        ("mode: gantt", "", "view.ganttBindingInvalid"),
+        (
+            "mode: graph\ngraph: {presentation: {nodes: {colorBy: {taxonomy: typo}}}}",
+            "",
+            "view.graphTaxonomyMissing",
+        ),
+        (
+            "mode: list",
+            "<!-- forma:content -->\n<!-- forma:content -->",
+            "view.mountMultiple",
+        ),
+        ("mode: list", "<!-- forma-view -->", "view.mountMissing"),
+    ] {
+        ws.view(definition, body);
+        let diagnostics = ws.diagnostics();
+        assert!(
+            diagnostics.iter().any(|d| d.code == code
+                && d.path.as_deref() == Some("control/board.md")
+                && d.severity == DiagnosticSeverity::Error),
+            "{definition} {body}: {diagnostics:?}"
+        );
+        assert!(discover_workspace(&ws.0).unwrap().diagnostics.is_empty());
+    }
+}
+
+#[test]
 fn check_resolves_effective_runtime_config_without_invoking_providers() {
     let ws = Workspace::new();
     ws.write("control/settings.md","---\nworkspace: {timezone: Mars/Base}\nruntime:\n  values:\n    who: {kind: gitConfig, key: missing.key, required: true}\n    clock: {kind: currentDateTime}\n---\n");
@@ -344,6 +425,44 @@ fn references_use_the_real_index_and_skip_unknown_inputs() {
 }
 
 #[test]
+fn view_filters_and_temporal_bindings_follow_configured_schemas() {
+    let ws = Workspace::new();
+    ws.group(
+        "schema:\n  type: object\n  fields:\n    starts: {type: date}\n    label: {type: string}",
+        "",
+    );
+    for (filter, code) in [
+        ("unknown: [notes]", "view.taxonomyMissing"),
+        ("topics: [unknown]", "view.termMissing"),
+    ] {
+        ws.view(
+            &format!("mode: list\nsource: {{type: pages, taxonomy: {{{filter}}}}}"),
+            "",
+        );
+        let errors = ws.diagnostics();
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == code && d.severity == DiagnosticSeverity::Error),
+            "{errors:?}"
+        );
+    }
+    ws.view("mode: list\nsource: {type: pages, taxonomy: {topics: []}}\nquery: {all: [{field: fields.open, op: exists, value: false}]}","");
+    ws.clean();
+    let calendar = |field: &str| {
+        ws.view(&format!("mode: calendar\nsource: {{type: pages, taxonomy: {{topics: [notes]}}}}\ncalendar:\n  start: {{field: fields.{field}}}"),"")
+    };
+    calendar("missing");
+    expect_warning(&ws, "view.bindingSchemaInvalid");
+    calendar("label");
+    expect_warning(&ws, "view.bindingSchemaInvalid");
+    calendar("starts");
+    ws.clean();
+    ws.view("mode: gantt\nsource: {type: pages, taxonomy: {topics: [notes]}}\ngantt:\n  start: {field: fields.starts}\n  progress: {field: fields.label}","");
+    expect_warning(&ws, "view.bindingSchemaInvalid");
+}
+
+#[test]
 fn impossible_dates_are_check_only_and_only_for_date_schemas() {
     let ws = Workspace::new();
     ws.group("schema:\n  type: object\n  fields:\n    dates: {type: list, items: {type: date}}\n    label: {type: string}","create:\n  directory: local\n  filename: next.md\n  template: blueprints/custom.md");
@@ -383,4 +502,177 @@ fn check_only_warns_for_explicit_unsupported_config_versions() {
         ws.diagnostics()[0].path.as_deref(),
         Some("control/settings.md")
     );
+}
+
+#[test]
+fn source_paths_and_misplaced_queries_are_check_only() {
+    let ws = Workspace::new();
+    let error = |definition: &str, code: &str| {
+        ws.view(definition, "");
+        let diagnostics = ws.diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{definition} {diagnostics:?}");
+        assert_eq!(diagnostics[0].code, code);
+        assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Error);
+        assert!(discover_workspace(&ws.0).unwrap().diagnostics.is_empty());
+    };
+    for field in ["include", "exclude"] {
+        for pattern in [
+            "../local/**/*.md",
+            "/local/*.md",
+            r"local\*.md",
+            "C:/local/*.md",
+            "~/local/*.md",
+        ] {
+            error(
+                &format!("mode: list\nsource: {{type: pages, {field}: ['{pattern}']}}"),
+                "view.sourceInvalid",
+            );
+        }
+    }
+    error(
+        "mode: list\nquery: {source: {type: pages, taxonomy: {topics: [notes]}}}",
+        "view.queryInvalid",
+    );
+    error(
+        "mode: kanban\nkanban:\n  columns:\n    - {id: all, label: All, query: {source: {type: pages}}}",
+        "view.queryInvalid",
+    );
+    ws.view("mode: list\nsource: {type: pages, include: ['unknown/**/*.{md,mdx}']}\nquery: {description: Empty}", "");
+    ws.clean();
+}
+
+#[test]
+fn binding_checks_keep_only_possible_content_groups() {
+    let ws = Workspace::new();
+    ws.group(
+        "schema:\n  type: object\n  fields:\n    opens: {type: string}",
+        "",
+    );
+    ws.write(
+        "control/extra.md",
+        "---
+schemaVersion: 1
+kind: term
+taxonomy: topics
+include: ['extra/**/*.md', 'more/*.md']
+schema:
+  type: object
+  fields:
+    opens: {type: date}
+    parent: {type: entryRef}
+---\n",
+    );
+    for mode in [
+        "mode: calendar\ncalendar: {start: {field: fields.opens}}",
+        "mode: gantt\ngantt: {start: {field: fields.opens}}",
+        "mode: graph\ngraph: {edges: [{source: fields, field: parent}]}",
+    ] {
+        for filter in [
+            "source: {type: pages, include: ['local/**/*.md']}",
+            "source: {type: pages, exclude: ['extra/**/*.md', 'more/**']}",
+            "source: {type: pages, include: ['local/**/*.md', 'extra/*.md'], exclude: ['extra/**']}",
+            "query: {all: [{field: entry.space, op: equals, value: notes}]}",
+        ] {
+            ws.view(&format!("{mode}\n{filter}"), "");
+            expect_warning(&ws, "view.bindingSchemaInvalid");
+        }
+        for filter in [
+            "source: {type: pages, include: ['**/*.md']}",
+            "source: {type: pages, include: ['{local,extra}/**/*.md']}",
+            "source: {type: pages, exclude: ['extra/**/*.md']}",
+            "source: {type: pages, include: ['unknown/**/*.md']}",
+            "source: {type: pages, exclude: ['extra/*.md', 'more/*.md']}",
+            "query: {any: [{field: entry.space, op: equals, value: notes}, {field: fields.open, op: exists}]}",
+        ] {
+            ws.view(&format!("{mode}\n{filter}"), "");
+            ws.clean();
+        }
+    }
+}
+
+#[test]
+fn binding_checks_warn_about_unreadable_targets_but_allow_open_frontmatter() {
+    let ws = Workspace::new();
+    ws.group(
+        "schema:\n  type: object\n  fields:\n    parent: {type: entryRef}",
+        "",
+    );
+    for definition in [
+        "mode: table\ntable: {columns: [field.title]}",
+        "mode: table\ntable: {columns: [{field: entry.titel, label: Title}]}",
+        "mode: list\nsort: [{field: entry.titel}]",
+        "mode: list\nsort: [{field: source.path}]",
+        "mode: kanban\nkanban: {columns: [{id: all, label: All, sort: [{field: fields..label}]}]}",
+        "mode: graph\ngraph: {edges: [{source: fields, field: parent, intent: link}]}",
+        "mode: graph\ngraph: {edges: [{source: fields, field: parent, intent: embed}]}",
+        "mode: graph\ngraph: {edges: [{source: body, intent: reference}]}",
+    ] {
+        ws.view(definition, "");
+        expect_warning(&ws, "view.bindingTargetInvalid");
+        assert!(ws.diagnostics()[0].location.is_some());
+    }
+    for definition in [
+        "mode: table\ntable: {columns: [fields.extra.label, entry.title, entry.kind, entry.space, entry.path]}\nsort: [{field: fields.undeclared}]",
+        "mode: graph\ngraph: {edges: [{source: fields, field: parent, intent: reference}, {source: body, intent: link}, {source: body, intent: embed}]}",
+    ] {
+        ws.view(definition, "");
+        ws.clean();
+    }
+}
+
+#[test]
+fn cross_group_views_only_need_one_applicable_schema() {
+    let ws = Workspace::new();
+    ws.write(
+        "control/extra.md",
+        "---
+schemaVersion: 1
+kind: term
+taxonomy: topics
+id: extra
+include: ['extra/**/*.md']
+schema:
+  type: object
+  fields:
+    opens: {type: date}
+    closes: {type: datetime}
+    links: {type: list, items: {type: entryRef}}
+---
+",
+    );
+    ws.view(
+        "mode: graph
+graph: {edges: [{source: fields, field: links}]}",
+        "",
+    );
+    ws.clean();
+    ws.view(
+        "mode: graph
+source: {type: pages, taxonomy: {topics: [notes]}}
+graph: {edges: [{source: fields, field: links}]}",
+        "",
+    );
+    expect_warning(&ws, "view.bindingSchemaInvalid");
+    ws.view(
+        "mode: graph
+graph: {edges: [{source: fields}]}",
+        "",
+    );
+    assert!(
+        ws.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code == "view.graphEdgeInvalid")
+    );
+    ws.view(
+        "mode: calendar
+calendar: {start: {field: fields.opens}}",
+        "",
+    );
+    ws.clean();
+    ws.view(
+        "mode: calendar
+calendar: {start: {field: fields.opens}, end: {field: fields.closes}}",
+        "",
+    );
+    expect_warning(&ws, "view.bindingSchemaInvalid");
 }

@@ -1987,6 +1987,36 @@ mod tests {
     }
 
     #[test]
+    fn rpc_check_surfaces_preflight_without_blocking_other_operations() {
+        let root = fixture_root("rpc-preflight");
+        copy_starter_workspace(&root);
+        fs::write(
+            root.join(".forma/views/broken.md"),
+            "---\nschemaVersion: 1\nkind: view\nmode: llist\n---\n",
+        )
+        .unwrap();
+        let response = handle_json_rpc(
+            &root,
+            br#"{"jsonrpc":"2.0","id":1,"method":"check","params":{}}"#,
+        );
+        assert_eq!(response["result"]["status"], "failed");
+        assert!(
+            response["result"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "view.modeInvalid" && d["path"] == ".forma/views/broken.md")
+        );
+        let preview = handle_json_rpc(
+            &root,
+            br#"{"jsonrpc":"2.0","id":2,"method":"create.preview","params":{"space":"notes","inputs":{"title":"Probe"}}}"#,
+        );
+        assert_eq!(preview["result"]["status"], "passed", "{preview:?}");
+        assert!(!root.join("notes/probe.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn json_rpc_rejects_legacy_file_methods() {
         let root = fixture_root("legacy-file-methods");
         fs::create_dir_all(&root).unwrap();

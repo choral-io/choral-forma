@@ -29,6 +29,8 @@ use crate::operations::{
 use crate::path::WorkspacePath;
 
 mod calendar;
+mod check;
+pub(crate) use check::check_view;
 mod disclosures;
 mod gantt;
 pub(crate) mod inline;
@@ -1016,28 +1018,12 @@ fn render_view_from_loaded(
         &document.body,
         markdown_with_reference_fallbacks(workspace, &document, &view_path, runtime),
     );
-    let has_legacy_mount = document.references.iter().any(|reference| {
-        reference.intent == FormaReferenceIntent::View && reference.target.is_empty()
-    });
-    if view_document.mounts.is_empty() && has_legacy_mount {
-        diagnostics.push(
-            Diagnostic::error(
-                "view.mountMissing",
-                "Replace legacy `<!-- forma-view -->` with `<!-- forma:content -->`.",
-            )
-            .with_path(view_path.clone()),
-        );
-    }
-    if view_document.mounts.len() > 1 {
-        diagnostics.push(
-            Diagnostic::error(
-                "view.mountMultiple",
-                "View must contain only one `<!-- forma:content -->` marker.",
-            )
-            .with_path(view_path.clone())
-            .with_location(view_document.mounts[1].location.clone()),
-        );
-    }
+    check_view_mounts(
+        &document,
+        &view_path,
+        &view_document.mounts,
+        &mut diagnostics,
+    );
 
     let definition_is_valid = view_definition.as_ref().is_some_and(|definition| {
         view_definition_is_valid(
@@ -1069,12 +1055,7 @@ fn render_view_from_loaded(
             None
         }
     });
-    let render_required = view_definition.as_ref().is_some_and(|definition| {
-        matches!(
-            definition.mode.as_str(),
-            "list" | "table" | "kanban" | "graph" | "calendar" | "gantt"
-        )
-    });
+    let render_required = view_definition.as_ref().is_some_and(has_renderer);
     if definition_is_valid && render_required && render.is_none() {
         diagnostics.push(
             Diagnostic::error("view.invalid", "View definition is invalid.")
@@ -1103,17 +1084,49 @@ fn render_view_from_loaded(
     })
 }
 
+fn has_renderer(definition: &ViewDefinition) -> bool {
+    matches!(
+        definition.mode.as_str(),
+        "list" | "table" | "kanban" | "graph" | "calendar" | "gantt"
+    )
+}
+
+fn check_view_mounts(
+    document: &FormaMarkdownDocument,
+    view_path: &str,
+    mounts: &[ViewContentMount],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let has_legacy_mount = document.references.iter().any(|reference| {
+        reference.intent == FormaReferenceIntent::View && reference.target.is_empty()
+    });
+    if mounts.is_empty() && has_legacy_mount {
+        diagnostics.push(
+            Diagnostic::error(
+                "view.mountMissing",
+                "Replace legacy `<!-- forma-view -->` with `<!-- forma:content -->`.",
+            )
+            .with_path(view_path),
+        );
+    }
+    if mounts.len() > 1 {
+        diagnostics.push(
+            Diagnostic::error(
+                "view.mountMultiple",
+                "View must contain only one `<!-- forma:content -->` marker.",
+            )
+            .with_path(view_path)
+            .with_location(mounts[1].location.clone()),
+        );
+    }
+}
+
 pub(crate) fn view_render_document(
     source: &str,
     source_body: &str,
     body_source: String,
 ) -> ViewRenderDocument {
-    const MARKER: &str = "<!-- forma:content -->";
-    let body_line_offset = source
-        .get(..source.len().saturating_sub(source_body.len()))
-        .map_or(0, |prefix| {
-            prefix.bytes().filter(|byte| *byte == b'\n').count()
-        });
+    let body_line_offset = view_body_offset(source, source_body);
     // Preserve mount diagnostics even for occurrence(s) inside a wiki label or
     // target. Ordinary standalone mounts always survive wikilink lowering.
     let body_source = if body_source.matches(MARKER).count() == source_body.matches(MARKER).count()
@@ -1122,10 +1135,33 @@ pub(crate) fn view_render_document(
     } else {
         source_body.to_string()
     };
-    let mounts = body_source
+    let mounts = view_mounts(&body_source, source_body, body_line_offset).collect();
+    ViewRenderDocument {
+        body_source,
+        mounts,
+        headings: view_document_headings(source_body, source_body.find(MARKER)),
+    }
+}
+
+const MARKER: &str = "<!-- forma:content -->";
+
+fn view_body_offset(source: &str, source_body: &str) -> usize {
+    source
+        .get(..source.len().saturating_sub(source_body.len()))
+        .map_or(0, |prefix| {
+            prefix.bytes().filter(|byte| *byte == b'\n').count()
+        })
+}
+
+fn view_mounts<'a>(
+    body_source: &'a str,
+    source_body: &'a str,
+    body_line_offset: usize,
+) -> impl Iterator<Item = ViewContentMount> + 'a {
+    body_source
         .match_indices(MARKER)
         .zip(source_body.match_indices(MARKER))
-        .map(|((start_byte, marker), (source_start, _))| {
+        .map(move |((start_byte, marker), (source_start, _))| {
             let start_offset = body_source[..start_byte].encode_utf16().count();
             let prefix = &source_body[..source_start];
             let line = body_line_offset + prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
@@ -1144,12 +1180,6 @@ pub(crate) fn view_render_document(
                 },
             }
         })
-        .collect();
-    ViewRenderDocument {
-        body_source,
-        mounts,
-        headings: view_document_headings(source_body, source_body.find(MARKER)),
-    }
 }
 
 fn view_document_headings(
@@ -2368,12 +2398,15 @@ fn query_node_matches(item: &RenderCandidate, node: &QueryNode) -> bool {
         return all_match && any_match && not_match;
     }
 
+    let target = query_node_target(node);
+    let actual = target.and_then(|target| value_for_target(item, target));
+    query_value_matches(node, actual)
+}
+
+fn query_value_matches(node: &QueryNode, actual: Option<Value>) -> bool {
     let Some(op) = node.op else {
         return false;
     };
-    let target = query_node_target(node);
-    let actual = target.and_then(|target| value_for_target(item, target));
-
     match op {
         QueryOperator::Equals => node.value.as_ref().is_some_and(|expected| {
             actual
