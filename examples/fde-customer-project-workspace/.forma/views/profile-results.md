@@ -23,7 +23,7 @@ table:
         - field: fields.summary
           label: Evidence
 sort:
-    - field: source.path
+    - field: entry.path
       direction: asc
 ---
 

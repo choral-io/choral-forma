@@ -29,7 +29,7 @@ table:
 sort:
     - field: fields.projectKey
       direction: asc
-    - field: source.path
+    - field: entry.path
       direction: asc
 ---
 

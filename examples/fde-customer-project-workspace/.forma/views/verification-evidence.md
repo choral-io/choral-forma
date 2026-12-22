@@ -15,7 +15,7 @@ source:
 sort:
     - field: fields.result
       direction: asc
-    - field: source.path
+    - field: entry.path
       direction: asc
 ---
 
