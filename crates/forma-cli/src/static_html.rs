@@ -752,6 +752,10 @@ fn field_html(
 ) -> String {
     match value {
         Some(ViewRenderFieldValue::Value { value }) => {
+            // Check before joining lists so separators alone cannot become a link.
+            if row_link.is_some() && is_blank_table_value(value) {
+                return String::new();
+            }
             let label = display_value(value);
             match row_link {
                 Some(path) if !label.is_empty() => {
@@ -779,6 +783,15 @@ fn field_html(
             .collect::<Vec<_>>()
             .join(", "),
         None => String::new(),
+    }
+}
+
+fn is_blank_table_value(value: &serde_yml::Value) -> bool {
+    match value {
+        serde_yml::Value::Null => true,
+        serde_yml::Value::String(text) => text.trim().is_empty(),
+        serde_yml::Value::Sequence(items) => items.iter().all(is_blank_table_value),
+        _ => false,
     }
 }
 
@@ -1169,6 +1182,9 @@ mod tests {
                 { "field": "count", "label": "Count", "link": { "target": "entry" } },
                 { "field": "title", "label": "Plain" },
                 { "field": "empty", "label": "Empty", "link": { "target": "entry" } },
+                { "field": "blank", "label": "Blank", "link": { "target": "entry" } },
+                { "field": "blankList", "label": "Blank list", "link": { "target": "entry" } },
+                { "field": "mixed", "label": "Mixed", "link": { "target": "entry" } },
                 { "field": "ref", "label": "Related", "link": { "target": "entry" } },
                 { "field": "refs", "label": "List", "link": { "target": "entry" } }
             ],
@@ -1178,6 +1194,9 @@ mod tests {
                     "count": { "kind": "value", "value": 0 },
                     "title": { "kind": "value", "value": "Plain text" },
                     "empty": { "kind": "value", "value": [] },
+                    "blank": { "kind": "value", "value": " \t\n\u{3000}" },
+                    "blankList": { "kind": "value", "value": [" ", null, ["\t", ""]] },
+                    "mixed": { "kind": "value", "value": ["  A & B  ", false] },
                     "ref": { "kind": "reference", "reference": target },
                     "refs": { "kind": "referenceList", "references": [target, {"path": "absent.md", "title": "Missing"}] }
                 }},
@@ -1190,7 +1209,8 @@ mod tests {
             let other_href = format!(r#"href="{prefix}/items/other.md""#);
             assert!(html.contains(&format!("{row_href}>A &lt; B &amp; C</a>")));
             assert!(html.contains(&format!("{row_href}>0</a>")));
-            assert!(html.contains("<td>Plain text</td><td></td>"));
+            assert!(html.contains("<td>Plain text</td><td></td><td></td><td></td>"));
+            assert!(html.contains(&format!("{row_href}>  A &amp; B  , false</a>")));
             assert_eq!(
                 html.matches(&format!("{other_href}>Other &amp; more</a>"))
                     .count(),
@@ -1198,7 +1218,7 @@ mod tests {
             );
             assert!(html.contains("</a>, Missing</td>"));
             assert!(html.contains("<td>Unknown &lt;row&gt;</td>"));
-            assert_eq!(html.matches("<a ").count(), 4);
+            assert_eq!(html.matches("<a ").count(), 5);
         }
     }
 
