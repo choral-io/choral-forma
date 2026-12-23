@@ -1,10 +1,12 @@
-import { build } from "esbuild";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { checkBundledNotices, unbundledMinimatch } from "./bundled-notices.mjs";
+import { promisify } from "node:util";
 
+const execute = promisify(execFile);
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
 test("keeps the public Marketplace identity in Preview", () => {
@@ -22,28 +24,55 @@ test("packages the Forma Marketplace icon", async () => {
     assert.equal(icon.readUInt32BE(20), 256);
 });
 
-test("requires notices for bundled transitive packages and generated assets", async () => {
-    const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
-    const root = fileURLToPath(new URL("../", import.meta.url));
-    const { metafile } = await build({
-        absWorkingDir: root,
-        entryPoints: ["src/extension.ts"],
-        bundle: true,
-        platform: "node",
-        external: ["vscode"],
-        plugins: [unbundledMinimatch],
-        minify: true,
-        metafile: true,
-        write: false,
-    });
-    await checkBundledNotices([metafile], notices, root);
-    for (const name of ["@isaacs/nonrecursive-glob-match", "brace-expansion", "balanced-match", "tailwindcss"]) {
-        const withoutPackage = notices.replaceAll(`\`${name}@`, "`omitted@");
-        await assert.rejects(checkBundledNotices([metafile], withoutPackage, root), {
-            message: new RegExp(RegExp.escape(name)),
+test("checks third-party notices through the production build", async (t) => {
+    const root = resolve(import.meta.dirname, "..");
+    const scratch = await mkdtemp(join(tmpdir(), "forma-vscode-notices-"));
+    t.after(() => rm(scratch, { recursive: true, force: true }));
+    const cwd = join(scratch, "extensions", "vscode");
+    await mkdir(cwd, { recursive: true });
+    for (const path of ["scripts", "src", "package.json"]) {
+        await cp(join(root, path), join(cwd, path), { recursive: true });
+    }
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await symlink(join(root, "node_modules"), join(cwd, "node_modules"), linkType);
+    await symlink(resolve(root, "../../packages"), join(scratch, "packages"), linkType);
+
+    // CI runs extension tests before generating the preview CSS. The build loads it as text.
+    const config = JSON.parse(await readFile(join(root, "tsconfig.json"), "utf8"));
+    config.compilerOptions.paths["@choral-forma/temporal-view/preview.css"] = [
+        "../../packages/temporal-view/src/preview.css",
+    ];
+    await writeFile(join(cwd, "tsconfig.json"), JSON.stringify(config));
+
+    const notices = await readFile(join(root, "THIRD_PARTY_NOTICES.md"), "utf8");
+    async function buildWithNotices(contents) {
+        await writeFile(join(cwd, "THIRD_PARTY_NOTICES.md"), contents);
+        await execute(process.execPath, ["scripts/build.mjs", "--production"], { cwd });
+    }
+
+    assert.ok(notices.includes("https://blueoakcouncil.org/license/1.0.0"));
+    await buildWithNotices(notices);
+    for (const output of [manifest.main, ...manifest.contributes["markdown.previewScripts"]]) {
+        assert.ok((await readFile(join(cwd, output))).length > 0, output);
+    }
+
+    for (const name of [
+        "minimatch",
+        "@isaacs/nonrecursive-glob-match",
+        "brace-expansion",
+        "balanced-match",
+        "sigma",
+        "lucide-react",
+        "tailwindcss",
+        "daisyui",
+    ]) {
+        await t.test(`rejects a missing ${name} notice`, async () => {
+            const withoutPackage = notices.replaceAll(`\`${name}@`, "`omitted@");
+            await assert.rejects(buildWithNotices(withoutPackage), {
+                stderr: new RegExp(`Missing from THIRD_PARTY_NOTICES\\.md: ${RegExp.escape(name)}@`),
+            });
         });
     }
-    assert.ok(notices.includes("https://blueoakcouncil.org/license/1.0.0"));
 });
 
 test("enhances the native Markdown preview without adding a second editor title action", () => {
