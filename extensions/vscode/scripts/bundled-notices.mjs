@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import path from "node:path";
 
 // The default minimatch entry prebundles its dependencies, hiding them from
 // esbuild's metafile. Resolve the unbundled entry from the original importer.
@@ -12,7 +12,7 @@ export const unbundledMinimatch = {
     },
 };
 
-export async function checkBundledNotices(metafiles, notices, workingDirectory) {
+export function bundledManifestPaths(metafiles, workingDirectory, paths = path) {
     // The icons and generated CSS enter the VSIX as assets, outside the JS module graph.
     const packageRoots = new Set([
         "node_modules/lucide-react",
@@ -29,9 +29,14 @@ export async function checkBundledNotices(metafiles, notices, workingDirectory) 
             }
         }
     }
+    // esbuild keeps absolute input paths when a Windows junction crosses drives.
+    return Array.from(packageRoots, (root) => paths.resolve(workingDirectory, root, "package.json"));
+}
+
+export async function checkBundledNotices(metafiles, notices, workingDirectory) {
     const missing = new Set();
-    for (const root of packageRoots) {
-        const { name, version } = JSON.parse(await readFile(join(workingDirectory, root, "package.json"), "utf8"));
+    for (const manifest of bundledManifestPaths(metafiles, workingDirectory)) {
+        const { name, version } = JSON.parse(await readFile(manifest, "utf8"));
         const identifier = `${name}@${version}`;
         if (!notices.includes(`\`${identifier}\``)) missing.add(identifier);
     }
