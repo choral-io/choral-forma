@@ -1,6 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+// The default minimatch entry prebundles its dependencies, hiding them from
+// esbuild's metafile. Resolve the unbundled entry from the original importer.
+export const unbundledMinimatch = {
+    name: "unbundled-minimatch",
+    setup(build) {
+        build.onResolve({ filter: /^minimatch$/ }, ({ kind, resolveDir }) =>
+            build.resolve("minimatch/raw", { kind, resolveDir }),
+        );
+    },
+};
+
 export async function checkBundledNotices(metafiles, notices, workingDirectory) {
     // The icons and generated CSS enter the VSIX as assets, outside the JS module graph.
     const packageRoots = new Set([

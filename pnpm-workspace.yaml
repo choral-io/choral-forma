@@ -9,6 +9,4 @@ verifyDepsBeforeRun: false
 allowBuilds:
   "@vscode/vsce-sign": true
   esbuild: true
-  keytar: false
-  msw: false
   workerd: true

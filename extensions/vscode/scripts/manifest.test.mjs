@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkBundledNotices } from "./bundled-notices.mjs";
+import { checkBundledNotices, unbundledMinimatch } from "./bundled-notices.mjs";
 
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
@@ -31,12 +31,13 @@ test("requires notices for bundled transitive packages and generated assets", as
         bundle: true,
         platform: "node",
         external: ["vscode"],
+        plugins: [unbundledMinimatch],
         minify: true,
         metafile: true,
         write: false,
     });
     await checkBundledNotices([metafile], notices, root);
-    for (const name of ["@isaacs/nonrecursive-glob-match", "tailwindcss"]) {
+    for (const name of ["@isaacs/nonrecursive-glob-match", "brace-expansion", "balanced-match", "tailwindcss"]) {
         const withoutPackage = notices.replaceAll(`\`${name}@`, "`omitted@");
         await assert.rejects(checkBundledNotices([metafile], withoutPackage, root), {
             message: new RegExp(RegExp.escape(name)),

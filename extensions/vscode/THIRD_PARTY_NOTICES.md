@@ -20,7 +20,7 @@ THE SOFTWARE IS PROVIDED _AS IS_, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Lucide Icons
 
-The Forma VS Code extension includes selected SVG paths from `lucide-react@1.89.0`. Only the icons used by the extension are distributed, including the selected Lucide React icons in the temporal preview bundle.
+The Forma VS Code extension includes selected SVG paths from `lucide-react@1.95.0`. Only the icons used by the extension are distributed, including the selected Lucide React icons in the temporal preview bundle.
 
 ISC License
 
@@ -98,7 +98,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Glob matching
 
-The extension host bundles `minimatch@11.0.12` and `@isaacs/nonrecursive-glob-match@1.1.0`. Both use the following license.
+The extension host bundles `minimatch@11.0.21` and `@isaacs/nonrecursive-glob-match@1.1.9`. Both use the following license.
 
 ### Blue Oak Model License
 
@@ -184,8 +184,8 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 The following components use the MIT license reproduced below.
 
-- `balanced-match@4.0.4` and `brace-expansion@5.1.4` — Original code Copyright Julian Gruber <julian@juliangruber.com>. TypeScript port Copyright Isaac Z. Schlueter <i@izs.me>.
-- `sigma@4.0.6` — Copyright (C) 2012-2026, Alexis Jacomy, Guillaume Plique, Benoît Simard <https://www.sigmajs.org>. Its bundled regenerator-runtime helper is Copyright (c) 2014-present, Facebook, Inc.
+- `balanced-match@4.0.4` and `brace-expansion@5.1.6` — Original code Copyright Julian Gruber <julian@juliangruber.com>. TypeScript port Copyright Isaac Z. Schlueter <i@izs.me>.
+- `sigma@4.1.3` — Copyright (C) 2012-2026, Alexis Jacomy, Guillaume Plique, Benoît Simard <https://www.sigmajs.org>. Its bundled regenerator-runtime helper is Copyright (c) 2014-present, Facebook, Inc.
 - `graphology@0.26.0`, `graphology-layout-force@0.2.4`, and `graphology-layout-forceatlas2@0.10.1` — Copyright (c) 2016-2021 Guillaume Plique (Yomguithereal).
 - `graphology-utils@2.5.2` — Copyright (c) 2017-2021 Guillaume Plique (Yomguithereal).
 - `events@3.3.0` — Copyright Joyent, Inc. and other Node contributors.

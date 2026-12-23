@@ -1,6 +1,6 @@
 import { build, context } from "esbuild";
 import { readFile } from "node:fs/promises";
-import { checkBundledNotices } from "./bundled-notices.mjs";
+import { checkBundledNotices, unbundledMinimatch } from "./bundled-notices.mjs";
 
 const production = process.argv.includes("--production");
 
@@ -8,6 +8,7 @@ const extensionOptions = {
     bundle: true,
     entryPoints: ["src/extension.ts"],
     external: ["vscode"],
+    plugins: [unbundledMinimatch],
     format: "cjs",
     metafile: production,
     minify: production,
